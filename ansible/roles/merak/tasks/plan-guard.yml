@@ -1,0 +1,10 @@
+---
+- name: Reject missing, foreign, multi-CSV or changed-version InstallPlans
+  ansible.builtin.assert:
+    that:
+      - merak_plan.resources | length == 1
+      - merak_plan.resources[0].metadata.namespace == merak_namespace
+      - merak_plan.resources[0].spec.clusterServiceVersionNames | sort == [merak_csv]
+      - merak_plan.resources[0].metadata.ownerReferences | default([]) | selectattr('kind', 'equalto', 'Subscription') | selectattr('uid', 'equalto', merak_subscription_info.resources[0].metadata.uid) | list | length == 1
+    fail_msg: Plan does not belong to this Subscription or contains another CSV. Nothing approved. Review catalog dependencies and upgrade graph manually.
+    quiet: true

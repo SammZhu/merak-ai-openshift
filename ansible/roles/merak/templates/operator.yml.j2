@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ merak_namespace }}
+  annotations:
+    merak-ai-openshift/instance: {{ merak_instance }}
+  labels:
+    app.kubernetes.io/managed-by: {{ merak_managed_label }}
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: {{ merak_operatorgroup }}
+  namespace: {{ merak_namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ merak_managed_label }}
+spec:
+  targetNamespaces:
+    - {{ merak_namespace }}
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: {{ merak_subscription }}
+  namespace: {{ merak_namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ merak_managed_label }}
+spec:
+  name: {{ merak_package }}
+  channel: {{ merak_channel }}
+  source: {{ merak_catalog }}
+  sourceNamespace: {{ merak_catalog_namespace }}
+  startingCSV: {{ merak_csv }}
+  installPlanApproval: Manual
+  config:
+    env:
+      - name: WATCH_NAMESPACE
+        value: {{ merak_namespace | to_json }}
+    resources: {{ merak_operator_resources | to_json }}

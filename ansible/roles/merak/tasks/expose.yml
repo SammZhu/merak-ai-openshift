@@ -1,0 +1,39 @@
+---
+- name: Require initial-account handling before public exposure
+  ansible.builtin.assert:
+    that: [merak_admin_password_changed]
+    fail_msg: First use a loopback-only port-forward and change the vendor initial account password. Then explicitly set merak_admin_password_changed=true. This is an operator attestation, not a password test.
+
+- name: Read any existing Route with our intended name
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    namespace: "{{ merak_namespace }}"
+    name: "{{ merak_instance }}"
+  register: merak_existing_route
+
+- name: Refuse to adopt an existing unowned Route
+  ansible.builtin.assert:
+    that:
+      - merak_existing_route.resources | length == 0 or (merak_existing_route.resources[0].metadata.labels | default({})).get('app.kubernetes.io/managed-by', '') == merak_managed_label
+    fail_msg: Existing Route is not owned by this installation.
+
+- name: Create the separate edge TLS Route
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('ansible.builtin.template', 'route.yml.j2') | from_yaml }}"
+
+- name: Wait for router admission
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    namespace: "{{ merak_namespace }}"
+    name: "{{ merak_instance }}"
+  register: merak_route_wait
+  until: >-
+    merak_route_wait.resources | length == 1 and
+    merak_route_wait.resources[0].get('status', {}).get('ingress', []) |
+    map(attribute='conditions') | flatten |
+    selectattr('type', 'equalto', 'Admitted') | selectattr('status', 'equalto', 'True') | list | length > 0
+  retries: "{{ merak_wait_retries }}"
+  delay: "{{ merak_wait_delay }}"

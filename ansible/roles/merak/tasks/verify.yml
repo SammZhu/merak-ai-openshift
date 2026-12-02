@@ -1,0 +1,141 @@
+---
+- name: Require the expected CSV to be installed
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    namespace: "{{ merak_namespace }}"
+    name: "{{ merak_csv }}"
+  register: merak_verified_csv
+
+- name: Assert CSV success
+  ansible.builtin.assert:
+    that:
+      - merak_verified_csv.resources | length == 1
+      - merak_verified_csv.resources[0].status.phase == 'Succeeded'
+    fail_msg: Operator CSV has not succeeded. See docs/troubleshooting.md.
+
+- name: Verify the runtime namespace configuration
+  ansible.builtin.include_tasks: verify-operator.yml
+
+- name: Wait for application and controller Deployments to become available
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    namespace: "{{ merak_namespace }}"
+    name: "{{ item }}"
+    wait: true
+    wait_condition:
+      type: Available
+      status: 'True'
+    wait_timeout: "{{ merak_wait_retries | int * merak_wait_delay | int }}"
+  register: merak_ready_deployments
+  loop:
+    - merak-operator-controller-manager
+    - "{{ merak_instance }}-backend"
+    - "{{ merak_instance }}-scheduler"
+    - "{{ merak_instance }}-web"
+    - "{{ merak_instance }}-redis"
+
+- name: Require current available replicas rather than only accepting an empty wait result
+  ansible.builtin.assert:
+    that:
+      - item.resources | length == 1
+      - item.resources[0].status.availableReplicas | default(0) | int >= 1
+      - item.resources[0].status.observedGeneration | default(0) | int >= item.resources[0].metadata.generation | int
+    fail_msg: A required Deployment is absent or its current generation is not available.
+  loop: "{{ merak_ready_deployments.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Wait for PostgreSQL StatefulSet readiness
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: StatefulSet
+    namespace: "{{ merak_namespace }}"
+    name: "{{ merak_instance }}-postgres"
+  register: merak_ready_postgres
+  until: >-
+    merak_ready_postgres.resources | length == 1 and
+    merak_ready_postgres.resources[0].get('status', {}).get('readyReplicas', 0) == 1
+  retries: "{{ merak_wait_retries }}"
+  delay: "{{ merak_wait_delay }}"
+
+- name: Wait for each of the three PVCs to bind
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: PersistentVolumeClaim
+    namespace: "{{ merak_namespace }}"
+    name: "{{ item }}"
+  register: merak_ready_pvc
+  until: >-
+    merak_ready_pvc.resources | length == 1 and
+    merak_ready_pvc.resources[0].get('status', {}).get('phase', '') == 'Bound'
+  retries: "{{ merak_wait_retries }}"
+  delay: "{{ merak_wait_delay }}"
+  loop:
+    - "data-{{ merak_instance }}-postgres-0"
+    - "{{ merak_instance }}-redis"
+    - "{{ merak_instance }}-skill-data"
+
+- name: Read the optional Route
+  kubernetes.core.k8s_info:
+    api_version: route.openshift.io/v1
+    kind: Route
+    namespace: "{{ merak_namespace }}"
+    name: "{{ merak_instance }}"
+  register: merak_verified_route
+
+- name: Find the running backend pod for a local health request
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ merak_namespace }}"
+    label_selectors:
+      - "app={{ merak_instance }}-backend"
+    field_selectors:
+      - status.phase=Running
+  register: merak_backend_pods
+
+- name: Require one running backend pod
+  ansible.builtin.assert:
+    that: [merak_backend_pods.resources | length >= 1]
+
+- name: Request the backend health endpoint from inside its own pod
+  kubernetes.core.k8s_exec:
+    namespace: "{{ merak_namespace }}"
+    pod: "{{ merak_backend_pods.resources[0].metadata.name }}"
+    container: backend
+    command: >-
+      /app/backend/.venv/bin/python -c 'import json,urllib.request; r=urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=10); assert r.status==200; assert json.load(r)["status"]=="healthy"'
+  changed_when: false
+
+- name: Validate any Route before following its host
+  ansible.builtin.assert:
+    that:
+      - (merak_verified_route.resources[0].metadata.labels | default({})).get('app.kubernetes.io/managed-by', '') == merak_managed_label
+      - merak_verified_route.resources[0].spec.to.name == merak_instance + '-web'
+      - merak_verified_route.resources[0].spec.tls.termination == 'edge'
+      - merak_verified_route.resources[0].spec.tls.insecureEdgeTerminationPolicy == 'Redirect'
+    fail_msg: Unexpected Route ownership or target; refusing the HTTP check.
+  when: merak_verified_route.resources | length == 1
+
+- name: Check HTTPS from this controller when a Route exists
+  ansible.builtin.uri:
+    url: "https://{{ merak_verified_route.resources[0].spec.host }}"
+    method: GET
+    status_code: 200
+    validate_certs: true
+    return_content: false
+    timeout: 30
+  when: merak_verified_route.resources | length == 1
+  register: merak_http
+  until: merak_http.status | default(0) == 200
+  retries: 6
+  delay: 10
+
+- name: Report the actual acceptance scope
+  ansible.builtin.debug:
+    msg:
+      - "Infrastructure readiness checks passed. Namespace={{ merak_namespace }}, instance={{ merak_instance }}."
+      - "{{ 'HTTPS: https://' + merak_verified_route.resources[0].spec.host if merak_verified_route.resources | length == 1 else 'No public Route. Use the loopback-only port-forward in docs/installation.md.' }}"
+      - "Not tested: product login, initial-account rotation, model inference, file storage, knowledgebase, scheduled tasks and recovery. See docs/acceptance.md."

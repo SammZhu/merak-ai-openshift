@@ -1,0 +1,46 @@
+---
+merak_phase: preflight
+merak_namespace: merak-ai-agent
+merak_instance: merak
+merak_kubeconfig: "{{ lookup('ansible.builtin.env', 'KUBECONFIG') | default(lookup('ansible.builtin.env', 'HOME') + '/.kube/config', true) }}"
+merak_context: "{{ omit }}"
+merak_catalog: certified-operators
+merak_catalog_namespace: openshift-marketplace
+merak_package: merak-ai-agent
+merak_channel: alpha
+merak_csv: merak-ai-agent.v0.3.0
+merak_subscription: merak-ai-agent
+merak_operatorgroup: merak-ai-openshift
+merak_approve_installplan: false
+merak_admin_password_changed: false
+merak_state_base: "{{ lookup('ansible.builtin.env', 'HOME') }}/.local/state/merak-ai-openshift"
+merak_wait_retries: 120
+merak_wait_delay: 10
+merak_operator_resources:
+  requests: {cpu: 100m, memory: 128Mi}
+  limits: {cpu: 500m, memory: 512Mi}
+merak_managed_label: merak-ai-openshift
+# This upstream Chart uses the cluster DEFAULT StorageClass; it has no class override.
+merak_postgres_storage: 20Gi
+merak_redis_storage: 5Gi
+merak_skill_storage: 10Gi
+# Deliberately disable the vendor's development endpoints. This is a base install.
+merak_base_app_config:
+  ACCESS_TOKEN_EXPIRE_MINUTES: '1440'
+  MINIO_ENDPOINT: localhost:9000
+  MINIO_KNOWLEDGE_BASE_BUCKET: merak-files
+  MINIO_GENERATED_FILE_BUCKET: merak-files
+  MO_HOST: ''
+  MO_PORT: '6001'
+  MO_USER: ''
+  MO_DB: ''
+  MOI_BASE_URL: ''
+  EMBEDDING_MODEL: ''
+  EMBEDDING_API_BASE: ''
+  KB_TABLE_NAME: knowledgebase
+  REDIS_PORT: '6379'
+  REDIS_DB: '0'
+merak_app_config: {}
+# Supply real external-service credentials with an OUTSIDE-REPO Ansible Vault file.
+# Only these keys are rendered by the vendor Chart; JWT/DB passwords are generated.
+merak_app_secret_overrides: {}

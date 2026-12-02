@@ -1,0 +1,48 @@
+# 分层验收
+
+## 第一层：本地代码检查
+
+在没有集群凭据的环境也可运行，见 [CONTRIBUTING.md](../CONTRIBUTING.md)。语法、模板和拒绝错误审批的测试只验证实现约束，不证明集群部署成功。
+
+## 第二层：集群基础部署
+
+完成安装后，在同一个控制端的 `ansible/` 目录运行：
+
+```bash
+ansible-playbook verify.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
+```
+
+自动检查：
+
+- 目标 CSV 为 Succeeded。
+- 控制器镜像、`WATCH_NAMESPACE` 和内存上限符合配置。
+- 控制器、Backend、Scheduler、Web、Redis Deployment Available，当前 generation 已观察。
+- PostgreSQL StatefulSet Ready；三个 PVC Bound。
+- 在 Backend Pod 内请求 `/health` 并检查 `status=healthy`。
+- 如果已有本项目 Route，检查其归属和目标，然后从控制端验证 HTTPS 200，证书校验保持启用。
+
+补充人工核对控制器日志确实显示限定命名空间，没有另一控制器同时处理它：
+
+```bash
+# 默认命名；自定义 profile 时替换 namespace。
+oc logs -n merak-ai-agent deployment/merak-operator-controller-manager --tail=50
+oc get pods -n merak-ai-agent
+```
+
+`/health` 不验证外部依赖、数据库业务完整性、模型或知识库。Pod Running 也不能替代业务检查。发现重启时先调查，不因为重试成功就隐藏 OOM 等问题。
+
+## 第三层：产品功能（逐项人工验证）
+
+| 功能 | 操作与成功标准 | 默认基础配置是否保证 |
+| --- | --- | --- |
+| 登录 | 使用厂家提供的初始身份登录，完成初始口令处理，再用新口令登录 | 否；当前改密 UI 流程未验证 |
+| 聊天 | 在产品支持的入口配置模型，发送短提示，得到完整回复 | 否；需模型权限和 Key |
+| 上传/下载 | 上传无敏感内容测试文件，读回并核对内容，随后删除 | 否；需对象存储 |
+| 知识库 | 配置所需服务，导入文件、完成 Embedding、检索命中 | 否；依赖配置及模型匹配 |
+| 生成文件链接 | 用户浏览器能下载且权限符合预期，私有文件不匿名公开 | 否；上游直接链接逻辑需适配 |
+| Scheduler | 新建一次可控任务，确认触发及结果，随后清理 | 否 |
+| 持久化与恢复 | 先备份，再按厂家支持方式测试重启、恢复并核对数据 | 否；无自动恢复流程 |
+
+记录实际日期、版本、集群类型、通过/失败/未测，不要记录 Key、Token、完整凭据文件或业务敏感内容。可以把去敏验收摘要作为 Issue 提交；不要公开上传 CR 全量 YAML 或 Helm release Secret。
+
+生产验收还需要厂家的支持矩阵、备份恢复、HA、资源配额、许可证和安全审查；本项目没有完成这些工作。

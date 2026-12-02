@@ -1,0 +1,124 @@
+---
+- name: Require explicit install-plan approval for the full installation entry
+  ansible.builtin.assert:
+    that: [merak_approve_installplan]
+    fail_msg: Run operator.yml, review its InstallPlan, then rerun install.yml with -e merak_approve_installplan=true.
+
+- name: Read instance without exposing its spec or status secrets
+  kubernetes.core.k8s_info:
+    api_version: merak.example.com/v1alpha1
+    kind: MerakAIAgent
+    namespace: "{{ merak_namespace }}"
+    name: "{{ merak_instance }}"
+  register: merak_existing_instance
+  no_log: true
+
+- name: Refuse to adopt a foreign application instance
+  ansible.builtin.assert:
+    that:
+      - merak_existing_instance.resources | length == 0 or (merak_existing_instance.resources[0].metadata.labels | default({})).get('app.kubernetes.io/managed-by', '') == merak_managed_label
+    fail_msg: Instance already exists without this workflow's ownership label.
+  no_log: true
+
+- name: Detect orphaned workloads before creating a fresh instance
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ merak_namespace }}"
+    label_selectors:
+      - "app.kubernetes.io/instance={{ merak_instance }}"
+  loop:
+    - {api: apps/v1, kind: Deployment}
+    - {api: apps/v1, kind: StatefulSet}
+    - {api: v1, kind: Service}
+    - {api: v1, kind: ConfigMap}
+    - {api: v1, kind: Secret}
+    - {api: v1, kind: PersistentVolumeClaim}
+  register: merak_orphans
+  when: merak_existing_instance.resources | length == 0
+  no_log: true
+
+- name: Refuse to reuse orphaned application resources
+  ansible.builtin.assert:
+    that: [item.resources | length == 0]
+    fail_msg: Existing application resources found without the owned CR. Stop; do not overwrite credentials or PVC data.
+  loop: "{{ merak_orphans.results | default([]) }}"
+  when: merak_existing_instance.resources | length == 0
+  no_log: true
+
+- name: Require private state outside the checkout
+  ansible.builtin.assert:
+    that:
+      - merak_state_base is match('^/')
+      - not (merak_state_base | realpath).startswith((playbook_dir + '/..') | realpath)
+    fail_msg: merak_state_base must be an absolute directory outside this checkout.
+
+- name: Inspect private state directory without following symlinks
+  ansible.builtin.stat:
+    path: "{{ merak_state_dir }}"
+    follow: false
+  register: merak_state_stat
+
+- name: Reject symlink state directories
+  ansible.builtin.assert:
+    that: [not merak_state_stat.stat.islnk | default(false)]
+    fail_msg: Private state directory must not be a symbolic link.
+
+- name: Check every saved credential before updating an existing instance
+  ansible.builtin.stat:
+    path: "{{ merak_state_dir }}/{{ item }}"
+    follow: false
+  loop: [postgres.password, redis.password, jwt.secret]
+  register: merak_saved_credentials
+  no_log: true
+
+- name: Refuse to regenerate credentials for an existing instance
+  ansible.builtin.assert:
+    that:
+      - merak_existing_instance.resources | length == 0 or item.stat.exists
+      - not item.stat.islnk | default(false)
+    fail_msg: Private state is missing for an existing instance. Restore the original state; do not silently rotate database passwords.
+  no_log: true
+  loop: "{{ merak_saved_credentials.results }}"
+
+- name: Create private per-cluster state directory
+  ansible.builtin.file:
+    path: "{{ merak_state_dir }}"
+    state: directory
+    mode: '0700'
+
+- name: Generate or reuse credentials on the user's controller only
+  ansible.builtin.set_fact:
+    merak_postgres_password: "{{ lookup('ansible.builtin.password', merak_state_dir + '/postgres.password', length=32, chars=['ascii_letters', 'digits']) }}"
+    merak_redis_password: "{{ lookup('ansible.builtin.password', merak_state_dir + '/redis.password', length=32, chars=['ascii_letters', 'digits']) }}"
+    merak_jwt_secret: "{{ lookup('ansible.builtin.password', merak_state_dir + '/jwt.secret', length=64, chars=['ascii_letters', 'digits']) }}"
+  no_log: true
+
+- name: Restrict generated credential file permissions
+  ansible.builtin.file:
+    path: "{{ merak_state_dir }}/{{ item }}"
+    mode: '0600'
+  loop: [postgres.password, redis.password, jwt.secret]
+  no_log: true
+
+- name: Create or update the owned instance with private values
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('ansible.builtin.template', 'instance.yml.j2') | from_yaml }}"
+  no_log: true
+  diff: false
+
+- name: Wait for the Operator to report release deployment
+  kubernetes.core.k8s_info:
+    api_version: merak.example.com/v1alpha1
+    kind: MerakAIAgent
+    namespace: "{{ merak_namespace }}"
+    name: "{{ merak_instance }}"
+  register: merak_instance_wait
+  until: >-
+    merak_instance_wait.resources | length == 1 and
+    merak_instance_wait.resources[0].get('status', {}).get('conditions', []) |
+    selectattr('type', 'equalto', 'Deployed') | selectattr('status', 'equalto', 'True') | list | length > 0
+  retries: "{{ merak_wait_retries }}"
+  delay: "{{ merak_wait_delay }}"
+  no_log: true

@@ -1,0 +1,110 @@
+---
+- name: Read existing subscriptions in the dedicated namespace
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    namespace: "{{ merak_namespace }}"
+  register: merak_existing_subscriptions
+
+- name: Refuse to share this namespace with another Operator subscription
+  ansible.builtin.assert:
+    that:
+      - item.metadata.name == merak_subscription
+      - (item.metadata.labels | default({})).get('app.kubernetes.io/managed-by', '') == merak_managed_label
+      - item.spec.name == merak_package
+      - item.spec.source == merak_catalog
+      - item.spec.sourceNamespace == merak_catalog_namespace
+    fail_msg: Existing subscription is outside this workflow; choose an unused namespace.
+  loop: "{{ merak_existing_subscriptions.resources }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+
+- name: Read existing OperatorGroups
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1
+    kind: OperatorGroup
+    namespace: "{{ merak_namespace }}"
+  register: merak_existing_groups
+
+- name: Refuse to take over a foreign OperatorGroup
+  ansible.builtin.assert:
+    that:
+      - item.metadata.name == merak_operatorgroup
+      - (item.metadata.labels | default({})).get('app.kubernetes.io/managed-by', '') == merak_managed_label
+      - item.spec.targetNamespaces == [merak_namespace]
+    fail_msg: Existing OperatorGroup has another owner or scope.
+  loop: "{{ merak_existing_groups.resources }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+
+- name: Create or maintain dedicated namespace, OperatorGroup and Manual Subscription
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('ansible.builtin.template', 'operator.yml.j2') | from_yaml_all | list }}"
+
+- name: Wait for the Subscription's own InstallPlan reference
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    name: "{{ merak_subscription }}"
+    namespace: "{{ merak_namespace }}"
+  register: merak_subscription_info
+  until: >-
+    merak_subscription_info.resources | length == 1 and
+    merak_subscription_info.resources[0].get('status', {}).get('installPlanRef', {}).get('name', '') | length > 0
+  retries: "{{ merak_wait_retries }}"
+  delay: "{{ merak_wait_delay }}"
+
+- name: Read only the referenced InstallPlan
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: InstallPlan
+    name: "{{ merak_subscription_info.resources[0].status.installPlanRef.name }}"
+    namespace: "{{ merak_namespace }}"
+  register: merak_plan
+
+- name: Validate plan identity and target before any approval
+  ansible.builtin.include_tasks: plan-guard.yml
+
+- name: Show the precise plan for administrator review
+  ansible.builtin.debug:
+    msg: "InstallPlan {{ merak_plan.resources[0].metadata.name }}, CSVs {{ merak_plan.resources[0].spec.clusterServiceVersionNames }}, approved={{ merak_plan.resources[0].spec.approved | default(false) }}. Review this plan in OpenShift. No automatic future upgrades are approved."
+
+- name: Approve only this checked plan after explicit opt-in
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: operators.coreos.com/v1alpha1
+      kind: InstallPlan
+      metadata:
+        name: "{{ merak_plan.resources[0].metadata.name }}"
+        namespace: "{{ merak_namespace }}"
+        resourceVersion: "{{ merak_plan.resources[0].metadata.resourceVersion }}"
+      spec:
+        approved: true
+  when:
+    - merak_approve_installplan
+    - not merak_plan.resources[0].spec.approved | default(false)
+
+- name: Wait for reviewed CSV to succeed
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    name: "{{ merak_csv }}"
+    namespace: "{{ merak_namespace }}"
+  register: merak_csv_wait
+  until: >-
+    merak_csv_wait.resources | length == 1 and
+    merak_csv_wait.resources[0].get('status', {}).get('phase', '') == 'Succeeded'
+  retries: "{{ merak_wait_retries }}"
+  delay: "{{ merak_wait_delay }}"
+  when: merak_approve_installplan
+
+- name: Check actual controller configuration after installation
+  ansible.builtin.include_tasks: verify-operator.yml
+  when: merak_approve_installplan
+
+- name: Explain pending approval
+  ansible.builtin.debug:
+    msg: "Only subscription preparation is complete. Review the InstallPlan, then run install.yml with -e merak_approve_installplan=true. No application instance has been created by operator.yml."
+  when: not merak_approve_installplan

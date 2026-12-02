@@ -1,0 +1,38 @@
+# 故障排查
+
+以下为默认 namespace/instance 的只读参考命令，不是替代 Ansible 的安装入口。自定义 profile 后替换名称；不要把含秘密的完整输出直接贴到公开 Issue。
+
+| 现象 | 检查与处理 |
+| --- | --- |
+| Python/Ansible 找不到模块 | 激活项目 `.venv`，确认 `python -m pip` 和 Ansible 使用同一环境；安装 requirements.txt 和 collection requirements |
+| kubeconfig 或 x509 错误 | 确认单文件 KUBECONFIG、context、身份有效期与 CA；让管理员提供正确证书链，不设置 insecure-skip-tls-verify |
+| OpenShift 版本被拒绝 | 此版本只目标 4.22；先适配并验证，不直接删除断言 |
+| Merak 搜不到 / Catalog 不 Ready | 检查官方目录健康与实际 PackageManifest；本项目不改全局目录，不自动回退到旧 SDK 临时目录 |
+| alpha 头版本不再是 0.3.0 | 审查新 Bundle、升级图、镜像和 CRD；不要自动批准未知版本 |
+| namespace/Subscription/OperatorGroup 已存在 | 当前入口不接管外来安装。选未占用的 namespace，先和其他管理员协调；不要补标签绕过归属保护 |
+| InstallPlan 没批准 | operator.yml 故意使用 Manual；审查后以 merak_approve_installplan=true 调用 install.yml |
+| 计划被拒绝 | 检查其 namespace、CSV 列表和 ownerReferences。不是仅含预期 0.3.0 的本 Subscription 计划就会拒绝，不直接手工批量批准 |
+| ImagePullBackOff | 确认节点 DNS/网络、仓库授权、镜像 digest。Chart 未引用 imagePullSecrets values；由管理员处理实际拉取身份 |
+| PVC Pending | 看默认存储类、CSI、容量和 WaitForFirstConsumer 调度。不要给集群随意换默认类，也不要删除已有数据卷 |
+| 控制器 OOMKilled | 看 lastState 和内存；本项目通过 Subscription 设 512Mi 上限，实际容量需测量，可调整外部 profile 中资源设置 |
+| 后端启动时连不上数据库 | 首次 PostgreSQL 初始化时可能暂时重启；检查 PostgreSQL 日志和后端迁移结果。不要只靠增加重试掩盖永久故障 |
+| 已有实例但私有状态缺失 | 停止，安全恢复原集群 UID 对应的三份私有文件。不生成新密码，不删库重建 |
+| expose.yml 拒绝 | 先通过回环访问完成厂家初始账号处理，确认后设置 merak_admin_password_changed；它不是自动改密或密码验证 |
+| Route 503 / TLS 失败 | 检查 Route admission、Service/EndpointSlice、Web、Ingress 域名与 CA；不要改为 HTTP 来掩盖 TLS 问题 |
+| 页面能开，文件/知识库失败 | 默认没有配置这些服务；先按配置/验收文档处理。不要恢复厂家开发地址或公开 Bucket 来绕过问题 |
+
+常用只读检查：
+
+```bash
+oc get catalogsource certified-operators -n openshift-marketplace
+oc get packagemanifest merak-ai-agent -n openshift-marketplace
+oc get csv,subscriptions,installplans -n merak-ai-agent
+oc get deployments,statefulsets,pods,pvc,services,routes -n merak-ai-agent
+oc get events -n merak-ai-agent --sort-by=.lastTimestamp
+oc logs -n merak-ai-agent deployment/merak-backend --tail=100
+oc logs -n merak-ai-agent merak-postgres-0 --tail=100
+```
+
+不要在公开渠道上传 `oc get merakaiagent ... -o yaml`、Secret、kubeconfig、私有状态或未经审阅的应用日志。上游 CR status 可能含渲染后的 Secret。
+
+失败会停止流程，不自动删除 Namespace、CR、PVC 或集群级对象。不提供强制卸载、finalizer 删除、重置数据库或跨版本升级入口。清理前先备份，并由管理员按厂家的资源回收语义处理。

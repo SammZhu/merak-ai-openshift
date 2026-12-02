@@ -1,0 +1,128 @@
+---
+- name: Require a readable single kubeconfig file (no embedded token in vars)
+  ansible.builtin.stat:
+    path: "{{ merak_kubeconfig }}"
+  register: merak_kubeconfig_stat
+
+- name: Validate kubeconfig presence
+  ansible.builtin.assert:
+    that: [merak_kubeconfig_stat.stat.exists, merak_kubeconfig_stat.stat.isreg]
+    fail_msg: Set KUBECONFIG to ONE existing file and authenticate on this controller first.
+
+- name: Read OpenShift version
+  kubernetes.core.k8s_info:
+    api_version: config.openshift.io/v1
+    kind: ClusterVersion
+    name: version
+  register: merak_cluster
+
+- name: Enforce the documented OpenShift target
+  ansible.builtin.assert:
+    that:
+      - merak_cluster.resources | length == 1
+      - merak_cluster.resources[0].status.desired.version is match('^4\.22\.')
+    fail_msg: This workflow currently targets OpenShift 4.22 only. Other catalog versions have not been validated here.
+
+- name: Get a stable cluster identity for private state isolation
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Namespace
+    name: kube-system
+  register: merak_system_namespace
+
+- name: Bind private state to cluster UID, namespace and instance
+  ansible.builtin.set_fact:
+    merak_state_dir: "{{ merak_state_base }}/{{ merak_system_namespace.resources[0].metadata.uid }}/{{ merak_namespace }}/{{ merak_instance }}"
+
+- name: Read target namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Namespace
+    name: "{{ merak_namespace }}"
+  register: merak_namespace_info
+
+- name: Refuse to adopt another user's namespace
+  ansible.builtin.assert:
+    that:
+      - merak_namespace_info.resources | length == 0 or (merak_namespace_info.resources[0].metadata.labels | default({})).get('app.kubernetes.io/managed-by', '') == merak_managed_label
+      - merak_namespace_info.resources | length == 0 or (merak_namespace_info.resources[0].metadata.annotations | default({})).get('merak-ai-openshift/instance', '') == merak_instance
+    fail_msg: Namespace already exists without this project's ownership label. Choose an unused namespace; do not relabel or take over partner resources.
+  when: merak_phase in ['preflight', 'operator', 'install']
+
+- name: Require our namespace for existing-install operations
+  ansible.builtin.assert:
+    that:
+      - merak_namespace_info.resources | length == 1
+      - (merak_namespace_info.resources[0].metadata.labels | default({})).get('app.kubernetes.io/managed-by', '') == merak_managed_label
+      - (merak_namespace_info.resources[0].metadata.annotations | default({})).get('merak-ai-openshift/instance', '') == merak_instance
+    fail_msg: No installation owned by this workflow in the selected namespace.
+  when: merak_phase in ['expose', 'verify']
+
+- name: Inspect catalog and default storage before installation
+  when: merak_phase in ['preflight', 'operator', 'install']
+  block:
+    - name: Read certified catalog source
+      kubernetes.core.k8s_info:
+        api_version: operators.coreos.com/v1alpha1
+        kind: CatalogSource
+        namespace: "{{ merak_catalog_namespace }}"
+        name: "{{ merak_catalog }}"
+      register: merak_catalog_info
+
+    - name: Require a ready catalog
+      ansible.builtin.assert:
+        that:
+          - merak_catalog_info.resources | length == 1
+          - merak_catalog_info.resources[0].status.connectionState.lastObservedState | default('') == 'READY'
+        fail_msg: Certified catalog unavailable. Ask the cluster administrator; do not replace the global catalog or install a temporary bundle automatically.
+
+    - name: Read the Merak package from OperatorHub
+      kubernetes.core.k8s_info:
+        api_version: packages.operators.coreos.com/v1
+        kind: PackageManifest
+        namespace: "{{ merak_catalog_namespace }}"
+        name: "{{ merak_package }}"
+      register: merak_package_info
+
+    - name: Require the requested package and source
+      ansible.builtin.assert:
+        that:
+          - merak_package_info.resources | length == 1
+          - merak_package_info.resources[0].status.catalogSource == merak_catalog
+          - merak_package_info.resources[0].status.catalogSourceNamespace == merak_catalog_namespace
+        fail_msg: Merak package is missing or resolves to another catalog. Stop and inspect OperatorHub with the administrator.
+
+    - name: Require the reviewed version as alpha channel head
+      ansible.builtin.assert:
+        that:
+          - merak_package_info.resources[0].status.channels | selectattr('name', 'equalto', merak_channel) | selectattr('currentCSV', 'equalto', merak_csv) | list | length == 1
+        fail_msg: The catalog channel head differs from reviewed 0.3.0. Review the new Bundle before changing this workflow.
+
+    - name: Inspect storage classes
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+      register: merak_storage
+
+    - name: Reset default storage discovery
+      ansible.builtin.set_fact:
+        merak_default_storage: []
+
+    - name: Collect default storage class names
+      ansible.builtin.set_fact:
+        merak_default_storage: >-
+          {{ (merak_default_storage | default([])) + [item.metadata.name] }}
+      loop: "{{ merak_storage.resources }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+      when: (item.metadata.annotations | default({})).get('storageclass.kubernetes.io/is-default-class', 'false') == 'true'
+
+    - name: Require one default storage class for the unchanged vendor Chart
+      ansible.builtin.assert:
+        that:
+          - merak_default_storage | default([]) | length == 1
+        fail_msg: The upstream Chart has no storageClassName setting. Configure one working default StorageClass with your administrator before installation.
+
+    - name: Summarize the read-only installation checks
+      ansible.builtin.debug:
+        msg: "Cluster {{ merak_cluster.resources[0].status.desired.version }}, package {{ merak_csv }}, default storage {{ merak_default_storage[0] }}. Requested PVCs: {{ merak_postgres_storage }} + {{ merak_redis_storage }} + {{ merak_skill_storage }}. This does not prove free capacity, image pull access or application compatibility."

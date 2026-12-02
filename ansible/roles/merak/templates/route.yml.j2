@@ -1,0 +1,16 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ merak_instance }}
+  namespace: {{ merak_namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ merak_managed_label }}
+spec:
+  to:
+    kind: Service
+    name: {{ merak_instance }}-web
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

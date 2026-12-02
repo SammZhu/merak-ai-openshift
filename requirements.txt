@@ -1,0 +1,4 @@
+ansible-core>=2.18,<2.19
+kubernetes>=31,<36
+PyYAML>=6,<7
+jsonpatch>=1.33,<2

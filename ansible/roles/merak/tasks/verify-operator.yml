@@ -1,0 +1,27 @@
+---
+- name: Read installed controller Deployment
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    namespace: "{{ merak_namespace }}"
+    name: merak-operator-controller-manager
+  register: merak_operator_deployment
+  until: >-
+    merak_operator_deployment.resources | length == 1 and
+    merak_operator_deployment.resources[0].spec.template.spec.containers[0].get('env', []) |
+    selectattr('name', 'equalto', 'WATCH_NAMESPACE') | selectattr('value', 'defined') |
+    selectattr('value', 'equalto', merak_namespace) | list | length == 1 and
+    merak_operator_deployment.resources[0].spec.template.spec.containers[0].get('resources', {}).get('limits', {}).get('memory', '') == merak_operator_resources.limits.memory and
+    merak_operator_deployment.resources[0].get('status', {}).get('availableReplicas', 0) | int >= 1 and
+    merak_operator_deployment.resources[0].get('status', {}).get('observedGeneration', 0) | int >= merak_operator_deployment.resources[0].metadata.generation | int
+  retries: "{{ merak_wait_retries }}"
+  delay: "{{ merak_wait_delay }}"
+
+- name: Verify runtime image and namespace environment
+  ansible.builtin.assert:
+    that:
+      - merak_operator_deployment.resources | length == 1
+      - merak_operator_deployment.resources[0].spec.template.spec.containers[0].image == 'registry.cn-beijing.aliyuncs.com/myspace01/merak-operator@sha256:727d74888e7b3074a4385264b29da34bd1c251aa95d6cd895d4c281247dc8b48'
+      - merak_operator_deployment.resources[0].spec.template.spec.containers[0].env | default([]) | selectattr('name', 'equalto', 'WATCH_NAMESPACE') | selectattr('value', 'defined') | selectattr('value', 'equalto', merak_namespace) | list | length == 1
+      - merak_operator_deployment.resources[0].spec.template.spec.containers[0].resources.limits.memory == merak_operator_resources.limits.memory
+    fail_msg: Controller image or injected configuration differs from the reviewed target. Stop before creating an instance.

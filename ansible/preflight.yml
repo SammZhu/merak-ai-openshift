@@ -1,0 +1,13 @@
+---
+- name: Merak AI on an existing OpenShift cluster
+  hosts: controller
+  gather_facts: false
+  module_defaults:
+    group/kubernetes.core.k8s:
+      kubeconfig: "{{ merak_kubeconfig }}"
+      context: "{{ merak_context }}"
+      validate_certs: true
+  roles:
+    - role: merak
+      vars:
+        merak_phase: preflight

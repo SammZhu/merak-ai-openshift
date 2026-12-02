@@ -1,0 +1,56 @@
+---
+- name: Validate supported entry points and identifiers
+  ansible.builtin.assert:
+    that:
+      - merak_phase in ['preflight', 'operator', 'install', 'expose', 'verify']
+      - merak_namespace is match('^[a-z][a-z0-9-]{0,61}[a-z0-9]$')
+      - merak_namespace not in ['default', 'kube-system', 'openshift-operators', 'openshift-marketplace']
+      - not merak_namespace.startswith('openshift-')
+      - merak_instance is match('^[a-z][a-z0-9-]{0,38}[a-z0-9]$')
+      - merak_csv == 'merak-ai-agent.v0.3.0'
+      - merak_package == 'merak-ai-agent'
+      - merak_channel == 'alpha'
+      - merak_catalog == 'certified-operators'
+      - merak_catalog_namespace == 'openshift-marketplace'
+      - merak_subscription == 'merak-ai-agent'
+      - merak_operatorgroup == 'merak-ai-openshift'
+      - merak_approve_installplan is boolean
+      - merak_admin_password_changed is boolean
+      - merak_app_secret_overrides is mapping
+      - merak_app_config is mapping
+      - merak_app_config.keys() | difference(merak_base_app_config.keys()) | length == 0
+      - merak_postgres_storage is match('^[1-9][0-9]*(Mi|Gi|Ti)$')
+      - merak_redis_storage is match('^[1-9][0-9]*(Mi|Gi|Ti)$')
+      - merak_skill_storage is match('^[1-9][0-9]*(Mi|Gi|Ti)$')
+      - merak_app_secret_overrides.keys() | difference(['MINIO_ACCESS_KEY', 'MINIO_SECRET_KEY', 'MO_PASSWORD', 'MOI_KEY', 'EMBEDDING_API_KEY']) | length == 0
+    fail_msg: Unsupported settings. This release supports fresh, dedicated-namespace 0.3.0 installs; see docs/installation.md.
+    quiet: true
+  # Do not echo settings: future profiles can contain external service credentials.
+  no_log: true
+
+- name: Explain check-mode boundaries
+  ansible.builtin.debug:
+    msg: "CHECK MODE: local variable validation only. No API calls, credentials, plan approval, or cluster changes. Use preflight.yml for live read-only checks."
+  when: ansible_check_mode
+
+- name: Execute native Ansible tasks
+  when: not ansible_check_mode
+  block:
+    - name: Discover cluster and verify access without changing resources
+      ansible.builtin.include_tasks: preflight.yml
+
+    - name: Prepare or install the Operator
+      ansible.builtin.include_tasks: operator.yml
+      when: merak_phase in ['operator', 'install']
+
+    - name: Deploy the application instance
+      ansible.builtin.include_tasks: instance.yml
+      when: merak_phase == 'install'
+
+    - name: Expose the application after initial-account handling
+      ansible.builtin.include_tasks: expose.yml
+      when: merak_phase == 'expose'
+
+    - name: Verify installed resources without changing them
+      ansible.builtin.include_tasks: verify.yml
+      when: merak_phase in ['install', 'expose', 'verify']

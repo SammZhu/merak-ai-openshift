@@ -1,0 +1,13 @@
+---
+# Non-secret settings. Copy OUTSIDE the checkout before editing.
+merak_namespace: merak-ai-agent
+merak_instance: merak
+merak_postgres_storage: 20Gi
+merak_redis_storage: 5Gi
+merak_skill_storage: 10Gi
+# Deliberately false. Set true only AFTER actually changing the vendor initial
+# account password through the product, using a loopback-only port-forward.
+merak_admin_password_changed: false
+# Partial overrides are merged onto safe, development-endpoint-free defaults.
+merak_app_config: {}
+# Do not put KUBECONFIG contents, tokens, DB passwords or API keys in this file.
