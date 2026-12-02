@@ -1,158 +1,245 @@
-# 一步一步安装 Merak AI
+# 手工安装 Merak AI：一步一步操作
 
-本指南面向已有 OpenShift 的使用者。主流程是 Ansible 原生 Roles/Tasks，不是旧 Shell/Python 安装脚本的包装。示例只包含公开产品信息，不包含任何实际环境地址、Token、密码或 API Key。
+这是默认安装指南，适用于已有 **OpenShift 4.22 / Linux amd64** 的用户。只使用 `oc`、YAML 和控制台检查，不需要 Ansible、Helm、GitOps 或 Operator SDK。[Ansible 方法](ansible-installation.md)保留为备用；两种方法不要对同一实例混用。
 
-## 1. 确认前提
+当前目标是 Operator **0.3.0** 和基础应用启动。OpenShift 与 Merak 的管理员身份不同。本文不包含任何实际环境的地址、账号口令、API Key 或 kubeconfig；产品初始账号向厂家索取。
 
-- **OpenShift 4.22**，Linux amd64 工作节点。其他版本虽可能被发布目录收录，本工作流主动拒绝未经本项目适配的版本。
-- 使用集群管理员授权的安装身份。普通项目用户不能自行安装 CRD 和集群级 RBAC；请让管理员完成 Operator 阶段。后续最小权限委派不在此版本中实现。
-- 标准 OLM、健康的 `openshift-marketplace/certified-operators` CatalogSource，能找到 `merak-ai-agent`，`alpha` 头版本为 `merak-ai-agent.v0.3.0`。如目录已更新到其他版本，先停止并审查，不自动改版本。
-- 一个可动态提供 RWO PVC 的**默认 StorageClass**；默认申请 20Gi + 5Gi + 10Gi，共 35Gi。预检只确认默认类存在，不能证明容量或存储服务正常。
-- 集群节点能拉取 `registry.cn-beijing.aliyuncs.com` 和 `registry.redhat.io` 中的认证关联镜像；Red Hat 仓库授权由管理员预先配置。项目不收集或自动更改全局 pull-secret。
-- 集群 API、DNS、Ingress 可用；控制端及浏览器信任相应证书。不要用关闭 TLS 校验代替配置 CA。
-- **没有另一个 Merak 控制器跨命名空间管理本实例。** 请管理员确认；独立命名空间不能防止别的控制器监听它。项目拒绝接管旧命名空间、旧 Subscription 或旧 CR。
+## 1. 安装前准备
 
-无需先安装 Argo CD、OpenShift AI、MinIO 或 Ansible Automation Platform。模型 API、对象存储和知识库依赖属于后续业务配置，不是本指南默认启用的服务。
+在能访问集群的 **Linux Bastion** 操作，准备 `git`、`curl` 和与集群匹配的 `oc`。`oc` 可从自己的 OpenShift 控制台「帮助 → 命令行工具」下载，由组织按标准方式安装。无需在个人电脑安装或配置 Kubernetes 客户端。
 
-## 2. 准备 Linux Bastion / Ansible 控制端
-
-以下命令都在能访问 API 的 Linux 控制端执行。RHEL 8.10/9 且已启用所需软件源时，可由管理员准备：
+管理员在 Bastion 提供有效 kubeconfig，或指导完成正常 `oc login`。不要把 Token/密码写入仓库、示例或工单。
 
 ```bash
-sudo dnf install -y git python3.12 python3.12-pip
+oc whoami
+oc whoami --show-server
+oc version --client
+oc get clusterversion
+oc get nodes
+oc get sc
 ```
 
-其他 Linux 发行版由系统管理员提供 Python 3.11 或更高版本，下面相应替换解释器命令。使用虚拟环境，避免修改系统 Python。
+继续前确认：
+
+- API 指向预期集群，OpenShift 为 4.22，amd64 节点 Ready。
+- 安装身份有权安装 Operator 的 CRD 和集群级 RBAC；普通项目用户应由集群管理员完成 Operator 安装阶段。
+- 有**一个可用的默认 StorageClass**，可动态提供 RWO PVC，至少能满足默认 35Gi 申请。容量和 CSI 可用性需要实际确认；上游 Chart 不支持通过 values 选择非默认类。
+- 节点可访问并拉取 `registry.cn-beijing.aliyuncs.com`、`registry.redhat.io` 相关镜像；仓库授权由管理员配置。本文不修改全局 pull-secret。
+- DNS、Ingress、CA 正常；不关闭 TLS 校验来绕过问题。
+- 管理员确认没有其他 Merak 控制器跨 namespace 管理本次实例；独立 namespace 不等于 RBAC 隔离。
+
+先列出已有安装：
+
+```bash
+oc get csv -A | grep -i merak
+oc get deployments -A -l app.kubernetes.io/name=merak-operator
+```
+
+如果已有安装，由维护者检查该控制器实际 `WATCH_NAMESPACE` 和启动日志。即使它的 OperatorGroup 只指向自己的 namespace，日志仍可能是 `Watching all namespaces`。这种情况下先协调现有维护者收窄范围，再开始第二套安装；不要擅自停止、删除或修改他人的控制器。
+
+本手册统一使用 namespace=`merak-ai-agent`、instance=`merak`。如果需要更名，必须同步修改所有手工 YAML、模板参数和命令，不只改一处。
+
+## 2. 获取资料，确认 OperatorHub 目录
 
 ```bash
 git clone https://github.com/SammZhu/merak-ai-openshift.git
 cd merak-ai-openshift
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-ansible-galaxy collection install -r ansible/requirements.yml
-ansible-playbook --version
+oc get catalogsource certified-operators -n openshift-marketplace
+oc get packagemanifest merak-ai-agent -n openshift-marketplace \
+  -o jsonpath='{.status.catalogSource}{"\n"}{range .status.channels[*]}{.name}{" "}{.currentCSV}{"\n"}{end}'
 ```
 
-这里安装的是仓库固定的工具基线；工具版本变化需要重新测试。下载这些依赖还需要控制端能访问 GitHub、PyPI 和 Ansible Galaxy，或使用组织已批准的镜像源。
+预期源为 `certified-operators`，`alpha` 通道头版本为 `merak-ai-agent.v0.3.0`，CatalogSource 的连接状态应为 READY。也可在控制台 OperatorHub 搜索 Merak 查看详情，但**本手册接下来用 YAML 创建 Subscription，不要再从 UI 重复点 Install**。
 
-管理员将 kubeconfig 安全放到控制端仓库之外。也可在控制端使用组织提供的 `oc` 完成正常登录，随后使用其 kubeconfig：
+如果包缺失、源不正确或头版本已改变，先停止，确认实际发布信息及本指南的版本适用性。不要把全局目录切到旧版，也不要直接沿用历史 SDK 临时安装方式。
+
+## 3. 创建专用 namespace 与 OperatorGroup
+
+先只读检查：
 
 ```bash
-export KUBECONFIG="$HOME/.kube/config"
-test -f "$KUBECONFIG"
+oc get namespace merak-ai-agent --ignore-not-found
 ```
 
-`KUBECONFIG` 应指向**单个文件**。多上下文时在私有 profile 中指定 `merak_context`。有效身份、CA 和访问权由 kubeconfig 决定，不要在命令行或 vars 中直接填写 API Token。
-
-Ansible 阶段通过 Kubernetes Python 客户端访问 API，不依赖 `oc`。第 6 步的临时端口转发和排障参考命令需要 `oc`：请从你自己的 OpenShift 控制台 **帮助 → 命令行工具** 下载匹配集群版本的 Linux 客户端，按组织要求安装在该控制端，并用 `oc version --client` 确认。项目不会在个人电脑或控制端自动安装/替换 `oc`。
-
-## 3. 准备不含秘密的安装参数
-
-仍在项目根目录：
+**应该没有输出。** 如果 namespace 已存在，先联系原使用者，停止以下新装操作，不接管或覆盖它。确认未占用后，在仓库根目录执行：
 
 ```bash
-mkdir -p "$HOME/.config/merak-ai-openshift"
-cp examples/profile.yml "$HOME/.config/merak-ai-openshift/profile.yml"
-chmod 600 "$HOME/.config/merak-ai-openshift/profile.yml"
+oc create -f examples/manual/namespace.yaml
+oc create -f examples/manual/operatorgroup.yaml
 ```
 
-编辑该文件，确定使用一个**尚不存在的独立命名空间**。默认 namespace=`merak-ai-agent`、instance=`merak`。后续每一步都传入同一个 profile；资源命名按 instance 生成，不能运行中途改名。
+OperatorGroup 的 `targetNamespaces` 仅为 `merak-ai-agent`。namespace 使用手工安装专用标记，备用 Ansible 入口不会自动接管它。
 
-默认外部服务地址为空或本地占位，不会连接厂家旧开发环境。不需要提前填写 DB/JWT 密码；安装时自动生成，并保存在控制端仓库外的私有目录。
-
-## 4. 只读预检，准备 Operator 安装计划
+## 4. 创建订阅，检查并批准准确的安装计划
 
 ```bash
-cd ansible
-ansible-playbook preflight.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
+oc create -f examples/manual/subscription.yaml
+oc get subscription merak-ai-agent -n merak-ai-agent
+oc get installplans -n merak-ai-agent
 ```
 
-预期：打印 OpenShift 版本、目标 CSV 和默认存储类，无集群资源变更。失败时先按[故障排查](troubleshooting.md)修复；不要通过改全局目录、跳过证书校验或给旧命名空间补标签绕过保护。
+Subscription 已声明：
 
-创建专用 Namespace、OperatorGroup 和 Manual Subscription：
+- 官方 `certified-operators` 源、`alpha` 通道、`startingCSV: merak-ai-agent.v0.3.0`。
+- `installPlanApproval: Manual`，不会自动批准未来升级。
+- `WATCH_NAMESPACE=merak-ai-agent`，从启动时限定监听范围。
+- 控制器 requests 100m/128Mi、limits 500m/512Mi。512Mi 是针对历史 128Mi OOM 的待验证配置，不是容量保证。
+
+等 Subscription 产生 InstallPlanRef 后获取准确计划名：
 
 ```bash
-ansible-playbook operator.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
+PLAN=$(oc get subscription merak-ai-agent -n merak-ai-agent \
+  -o jsonpath='{.status.installPlanRef.name}')
+printf 'InstallPlan: %s\n' "$PLAN"
+oc get installplan "$PLAN" -n merak-ai-agent -o yaml
+oc get subscription merak-ai-agent -n merak-ai-agent -o jsonpath='{.metadata.uid}{"\n"}'
 ```
 
-预期：显示一个 InstallPlan 名称及其 CSV 列表。此命令不批准新的计划、不创建业务实例。到控制台 **Operators → Installed Operators** 选择目标命名空间，查看 Subscription / InstallPlan 的 YAML（控制台路径可能随版本调整）。也可以在控制端只读查看：
+如果 PLAN 为空，等待一会后重新读取，不继续执行审批命令。人工核对：
+
+1. 计划在 `merak-ai-agent`，ownerReferences 对应当前 Subscription 的 UID。
+2. `spec.clusterServiceVersionNames` 仅包含 `merak-ai-agent.v0.3.0`。
+3. 审阅 CRD、权限与镜像影响。上游 Bundle 包含集群级权限，监听范围限制不会自动缩减这些权限。
+
+只有确认准确计划后批准：
 
 ```bash
-# 以下默认名称仅适用于未修改 profile 的情况。
-oc get subscriptions,installplans -n merak-ai-agent
-oc get installplan <上一步显示的计划名> -n merak-ai-agent -o yaml
+oc patch installplan "$PLAN" -n merak-ai-agent --type=merge \
+  -p '{"spec":{"approved":true}}'
+oc wait csv/merak-ai-agent.v0.3.0 -n merak-ai-agent \
+  --for=jsonpath='{.status.phase}'=Succeeded --timeout=600s
+oc rollout status deployment/merak-operator-controller-manager \
+  -n merak-ai-agent --timeout=300s
 ```
 
-核对 CSV 必须仅为 `merak-ai-agent.v0.3.0`，以及 CRD、权限和镜像影响。上游 Operator 有集群级 Secret 等资源权限；本项目不会把它重新包装为最小权限 Operator。
+若 CSV 尚未出现就收到 NotFound，先用 `oc get csv -n merak-ai-agent` 确认对象已创建，再重跑 wait；不要重复创建订阅。
 
-## 5. 显式批准并部署基础实例
-
-审批人确认后，在同一个 `ansible/` 目录执行：
+## 5. 核对控制器实际监听范围
 
 ```bash
-ansible-playbook install.yml \
-  -e @"$HOME/.config/merak-ai-openshift/profile.yml" \
-  -e merak_approve_installplan=true
+oc get operatorgroup merak-manual -n merak-ai-agent \
+  -o jsonpath='{.spec.targetNamespaces}{"\n"}'
+oc get deployment merak-operator-controller-manager -n merak-ai-agent \
+  -o jsonpath='{.spec.template.spec.containers[0].env}{"\n"}{.spec.template.spec.containers[0].resources}{"\n"}'
+oc logs deployment/merak-operator-controller-manager -n merak-ai-agent --tail=50
 ```
 
-流程只批准当前 Subscription 所引用、CSV 严格匹配的 InstallPlan。后续升级仍是 Manual；外来计划、多 CSV 计划或新版本会被拒绝。
+应看到 `WATCH_NAMESPACE=merak-ai-agent`，并在当前 Pod 启动日志看到 `Watching namespaces` 和该 namespace。若日志仍为 `Watching all namespaces`，先停止实例创建，检查 Subscription 配置是否生效及滚动更新状态；不要只凭 OperatorGroup 判断隔离已生效。
 
-随后生成/复用本地私有密码，创建 `MerakAIAgent`，等待五类应用组件、三个 PVC 和后端 `/health`。控制器通过 Subscription 从一开始设置 `WATCH_NAMESPACE` 和 512Mi 内存上限；后者针对历史 128Mi OOM，不是已验证的容量承诺。
+## 6. 在私有目录生成一次实例配置
 
-关联业务镜像通过上游 Chart 支持的 tag 字段组合 `tag@sha256:digest`，固定到已审阅 CSV 的 digest，避免 tag 漂移。实际兼容性仍需新集群验证。
+**不要直接使用控制台示例里的空 `spec: {}`。** 上游 Chart 默认值包含开发环境服务和预填凭据。仓库提供的 OpenShift Template 会生成本次 DB、Redis 和 JWT 值，并清空开发服务地址。
 
-预期：Operator CSV Succeeded、Deployments Available、PostgreSQL Ready、PVC Bound、后端健康响应。**此时不会自动创建外部 Route，也没有完成业务验收。**
-
-## 6. 首次访问和初始账号
-
-在控制端另开终端，使用同一 kubeconfig（自定义 namespace/instance 时替换名称）：
+在同一 Bastion、同一登录 context、仓库根目录执行：
 
 ```bash
-oc port-forward --address=127.0.0.1 \
-  -n merak-ai-agent svc/merak-web 18080:8080
+umask 077
+CLUSTER_UID=$(oc get namespace kube-system -o jsonpath='{.metadata.uid}')
+export MERAK_STATE_DIR="$HOME/.local/state/merak-ai-openshift/manual/$CLUSTER_UID/merak-ai-agent/merak"
+mkdir -p "$MERAK_STATE_DIR"
+chmod 700 "$MERAK_STATE_DIR"
+
+# 子 shell 的 noclobber 保证已有私有文件不会被覆盖。
+( set -o noclobber; oc process --local \
+    -f examples/manual/instance-template.yaml -o yaml \
+    > "$MERAK_STATE_DIR/instance.yaml" )
+chmod 600 "$MERAK_STATE_DIR/instance.yaml"
+oc create --dry-run=client -f "$MERAK_STATE_DIR/instance.yaml" -o name
 ```
 
-如果浏览器位于另一台电脑，用该电脑的终端建立到控制端的 SSH 本地转发：
+预期 dry-run 只打印资源名称，不输出密码。模板的 `${...}` 只在 Bastion 处理，生成文件包含秘密，位于仓库外。私有文件若已存在，noclobber 会拒绝覆盖：**保留原文件，确认其属于本集群，不删除重生密码**。本地生成失败时先检查文件完整性，不应用空文件或半成品。
+
+该文件包含：
+
+- `MerakAIAgent/merak`，`fullnameOverride: merak`。
+- 三个新生成的值：PostgreSQL 密码、Redis 密码、JWT secret。
+- 20Gi PostgreSQL、5Gi Redis、10Gi skill-data。
+- 已审阅 CSV 的关联镜像 digest（通过 Chart 支持的 `tag@sha256:digest` 固定）。
+- 对象存储 `localhost:9000` 占位，MatrixOne/MOI/Embedding 地址和凭据为空；**没有完成这些功能配置**。
+
+需要调整容量或配置时，只编辑私有副本：
 
 ```bash
-ssh -N -L 18080:127.0.0.1:18080 <控制端SSH别名>
+vi "$MERAK_STATE_DIR/instance.yaml"
 ```
 
-浏览器打开 <http://127.0.0.1:18080>。只绑定回环地址，不使用 `0.0.0.0`。这是管理员首次访问的临时通道，不是生产入口。
+不要打印或公开提交整个 CR；上游 spec/status 均可能包含凭据。当前没有 existingSecret 支持；HTTPS 对象存储、模型与知识库配置另见[配置说明](configuration.md)。
 
-向厂家索取该版本有效的初始账号和口令，登录后按厂家支持的方式修改初始口令。**本仓库不发布口令，也未验证当前 UI 的改密流程。** 如果产品没有可确认的改密方式，暂停外部 Route 阶段，联系厂家提供操作说明；不要仅为了通过断言而填写确认标志。本项目不会执行未经验证的 SQL 改密或账户删除。
-
-关闭临时访问时，在端口转发终端按 Ctrl+C。
-
-## 7. 创建外部 HTTPS Route
-
-完成初始账号处理后，在私有 profile 中设置：
-
-```yaml
-merak_admin_password_changed: true
-```
-
-这是操作人确认，不代表 Playbook 已验证密码。在 `ansible/` 目录执行：
+## 7. 创建产品实例并等待组件就绪
 
 ```bash
-ansible-playbook expose.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
+oc create -f "$MERAK_STATE_DIR/instance.yaml"
+oc get merakaiagent -n merak-ai-agent
+oc get deployments,statefulsets,pods,pvc,services -n merak-ai-agent
 ```
 
-独立创建 edge TLS Route，指向 `<instance>-web` Service 的 `http` 端口（8080），HTTP 重定向 HTTPS，使用集群 Ingress 证书。输出当前新集群的 URL，并从控制端验证 HTTPS 200；没有硬编码历史集群域名。
-
-上游 Chart 的 `web.ingress` 参数没有实际模板，因此 Route 是本项目管理的额外资源。
-
-## 8. 验收、保存状态与后续操作
+等待 Operator 生成资源。资源尚未出现时先观察上面的列表，待 Deployment/StatefulSet 出现后逐条执行：
 
 ```bash
-ansible-playbook verify.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
+oc rollout status deployment/merak-backend -n merak-ai-agent --timeout=600s
+oc rollout status deployment/merak-scheduler -n merak-ai-agent --timeout=600s
+oc rollout status deployment/merak-web -n merak-ai-agent --timeout=600s
+oc rollout status deployment/merak-redis -n merak-ai-agent --timeout=600s
+oc rollout status statefulset/merak-postgres -n merak-ai-agent --timeout=600s
+oc get pvc -n merak-ai-agent
 ```
 
-依据[验收说明](acceptance.md)分别记录基础部署和业务功能结果。`verify.yml` 不执行写操作，但会在后端 Pod 中发起本地 `/health` GET，并在 Route 存在时请求其 HTTPS 首页。
+三个 PVC 应为 Bound，五类组件都 Ready。数据库首次初始化阶段后端可能暂时重启；持续失败则按[排障说明](troubleshooting.md)调查，不反复重建实例。
 
-私有状态目录为 `~/.local/state/merak-ai-openshift/<集群UID>/<命名空间>/<实例>/`，文件 600、叶目录 700。备份该目录和 kubeconfig，遵从组织的秘密管理策略。更换控制端时应恢复原状态，禁止为同一数据库实例重新生成密码。
+检查后端健康接口，返回 healthy：
 
-只支持同一控制端、同一 profile 串行重试。暂不支持并发部署、接管旧安装、0.1.0 升级、数据迁移、卸载和恢复自动化。不要删除 CR 或 namespace 来“修复”失败，可能导致 PVC/数据丢失。
+```bash
+oc exec deployment/merak-backend -n merak-ai-agent -- \
+  /app/backend/.venv/bin/python -c \
+  'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=10).read().decode())'
+```
 
-`--check` 只检查本地参数且跳过集群访问，**不是在线预检，也不证明可部署**。新集群验收前先看[验证边界](versions.md)。
+## 8. 首次访问与初始账号
+
+在 Bastion 另开一个终端，同一 kubeconfig：
+
+```bash
+oc port-forward --address=127.0.0.1 -n merak-ai-agent svc/merak-web 18080:8080
+```
+
+如果浏览器不在 Bastion，在个人电脑另开 SSH 本地转发（这是 SSH 操作，不安装本地 Kubernetes 客户端）：
+
+```bash
+ssh -N -L 18080:127.0.0.1:18080 <Bastion的SSH别名>
+```
+
+访问 <http://127.0.0.1:18080>，使用厂家提供的初始账号。按厂家支持的流程处理初始口令，不把口令写进 GitHub。本仓库尚未验证当前 UI 的改密步骤；如果没有确认可用的处理方式，先联系厂家，不将“已修改”当作假定事实。关闭临时访问时 Ctrl+C 结束转发。
+
+## 9. 单独创建 HTTPS Route
+
+在完成账号处理、确认允许对外开放后，在 Bastion 执行。先检查是否已有同名 Route；如已有则核对归属，不覆盖别人的入口：
+
+```bash
+oc get route merak -n merak-ai-agent --ignore-not-found
+oc create route edge merak --service=merak-web --port=http \
+  --insecure-policy=Redirect -n merak-ai-agent
+oc get route merak -n merak-ai-agent
+oc get route merak -n merak-ai-agent \
+  -o jsonpath='{range .status.ingress[*].conditions[*]}{.type}{"="}{.status}{"\n"}{end}'
+```
+
+应为 `Admitted=True`。获取本集群 URL 并验证 HTTPS，不使用历史集群域名：
+
+```bash
+MERAK_HOST=$(oc get route merak -n merak-ai-agent -o jsonpath='{.spec.host}')
+printf 'https://%s\n' "$MERAK_HOST"
+curl -sS -o /dev/null --connect-timeout 10 --max-time 30 \
+  -w 'HTTPS status: %{http_code}\n' "https://$MERAK_HOST"
+```
+
+预期 HTTPS 200，再从用户浏览器验证。TLS 为 edge termination，HTTP 重定向 HTTPS，使用集群 Ingress 证书。上游 Chart 虽有 `web.ingress` 参数但没有对应资源模板，因此 Route 是**额外创建的资源**。
+
+## 10. 验收与保存
+
+按[验收说明](acceptance.md)逐项记录。基础通过条件是 CSV、控制器监听范围、五类组件、PVC、后端健康、Route 和浏览器访问；**不等于模型对话、知识库、文件服务和恢复全部可用**。
+
+保存私有的 `instance.yaml`、kubeconfig 和必要的去敏操作记录；不要公开完整 CR/Secret 或原始应用日志。重试只观察或重跑失败的等待命令，不重新生成密码，不直接删除 CR/namespace/PVC。升级、卸载和数据库恢复不属于本手册。
+
+若要更新已创建实例，先备份数据并审查私有 YAML 及镜像变化，再由管理员决定变更方式；本文只覆盖全新安装，不给出无差别 apply 或强制接管命令。
+
+参考：[OpenShift Template 与参数](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/building_applications/creating-applications)。[验证记录](versions.md)区分历史实验、本地检查与本次现场结果。

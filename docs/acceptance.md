@@ -6,13 +6,15 @@
 
 ## 第二层：集群基础部署
 
-完成安装后，在同一个控制端的 `ansible/` 目录运行：
+默认手工方法：逐条执行[手工指南](installation.md)第 5～9 步的监听范围、rollout、PVC、`/health` 和 Route 检查。手工资源不能直接由备用 Ansible 接管。
+
+仅当你从一开始使用 Ansible 方法时，才在同一个控制端的 `ansible/` 目录运行：
 
 ```bash
 ansible-playbook verify.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
 ```
 
-自动检查：
+备用 Ansible 自动检查下列项目；手工用户按相应 `oc` 命令核对：
 
 - 目标 CSV 为 Succeeded。
 - 控制器镜像、`WATCH_NAMESPACE` 和内存上限符合配置。

@@ -1,59 +1,48 @@
 # Merak AI on OpenShift
 
-面向**已经拥有 OpenShift 集群**的用户，以 Ansible 为主入口安装 Merak AI Agent Operator 和应用实例。无需 RHDP、GitOps、OpenShift AI 或 Operator SDK；不创建集群，不替换官方 Catalog，也不提供产品许可证。
+面向**已经拥有 OpenShift 集群**的用户，提供可以逐步执行的 **手工安装指南**。默认使用 `oc`、YAML 和控制台检查；**Ansible 作为备用方法**。无需 RHDP、GitOps、OpenShift AI、Helm 或 Operator SDK，不创建集群。
 
-**当前目标：OpenShift 4.22、Merak Operator 0.3.0、在线安装、独立命名空间。** 这是第三方部署辅助项目，不是 Isoftstone 或 Red Hat 的官方产品安装器。
+目标：**OpenShift 4.22、Merak Operator 0.3.0、在线安装、Linux amd64、独立命名空间**。本仓库是第三方部署辅助资料，不是 Isoftstone 或 Red Hat 官方安装器，也不提供产品许可证。
 
-## 从这里开始
+## 默认入口：手工安装
 
-按照 [一步一步安装指南](docs/installation.md)准备 Linux 控制端、凭据和非敏感配置。以下命令在**能访问集群的 Linux Bastion/控制端**运行；不需要在个人电脑配置客户端。
+**[从第 1 步开始安装](docs/installation.md)**，所有集群命令都在能访问 API 的 Linux Bastion 上执行。
 
-```bash
-git clone https://github.com/SammZhu/merak-ai-openshift.git
-cd merak-ai-openshift
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-ansible-galaxy collection install -r ansible/requirements.yml
+流程：
 
-# 使用管理员提供的 kubeconfig，不把文件放在 Git 仓库中。
-export KUBECONFIG="$HOME/.kube/config"
-mkdir -p "$HOME/.config/merak-ai-openshift"
-cp examples/profile.yml "$HOME/.config/merak-ai-openshift/profile.yml"
+1. 检查集群、默认存储和已有控制器，避免与其他安装冲突。
+2. 确认 OperatorHub 的 0.3.0，创建独立 namespace 与 OperatorGroup。
+3. 创建 Manual Subscription，审阅并批准准确的 InstallPlan。
+4. 验证控制器实际只监听目标 namespace。
+5. 在仓库外生成一次私有实例配置，创建 MerakAIAgent。
+6. 等待组件与 PVC 就绪，检查后端健康。
+7. 首次登录并处理厂家初始账号，单独创建 HTTPS Route。
+8. 分开验收基础部署与模型、知识库、文件等业务功能。
 
-cd ansible
-ansible-playbook preflight.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
-ansible-playbook operator.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
-# 到 OpenShift 控制台检查刚创建的 InstallPlan，再显式批准并安装目标版本。
-ansible-playbook install.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml" -e merak_approve_installplan=true
-```
+[手工 YAML 示例](examples/manual/)不含实际密码。OpenShift Template 通过 `oc process --local` 在用户自己的 Bastion 生成私有配置，不需要安装 Ansible。**不要将生成结果提交 Git，也不要重复生成密码。**
 
-`install.yml` 默认**不创建公网 Route**。先按[首次访问与初始账号处理](docs/installation.md#6-首次访问和初始账号)通过本地端口转发完成账号处理，再设置私有 profile 中的 `merak_admin_password_changed: true`：
+## 备用：Ansible
 
-```bash
-# 仍在 ansible/ 目录，仍使用同一个 kubeconfig 和 profile。
-ansible-playbook expose.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
-ansible-playbook verify.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
-```
+[Ansible 安装说明](docs/ansible-installation.md)保留原生 Playbooks/Roles，包括预检、准确计划审批、私有凭据持久化、实例、Route 和验证。**不要在同一 namespace/实例混用手工与 Ansible 方法**；二者的归属标记和私有状态格式不同，不提供自动接管。
 
 ## 范围与验证状态
 
-- 自动化覆盖：预检、官方目录 Subscription、指定 InstallPlan 审批、单命名空间监听、私有凭据生成、实例创建、PVC/工作负载及健康检查、独立 HTTPS Route。
-- 默认实例是**基础启动配置**：禁用厂家开发环境地址；没有配置可用的对象存储、Embedding 或聊天模型。页面可访问不代表这些业务可用。
-- 初始产品账号由厂家提供，首次口令变更仍需用户在产品中完成；该步骤没有伪装成无人值守自动化。
-- 历史现场证据：0.1.0 在 OpenShift 4.22.17 手动安装，五类组件及 HTTPS 页面可用。0.3.0 Bundle 引用同一个控制器镜像。
-- **本仓库的新 Ansible 工作流尚未在真实集群完整执行。** 本地语法、模板与失败保护检查不能替代现场验收，也不构成厂家支持声明。
+- 默认配置仅用于基础启动：清空厂家开发服务地址；没有配置可用的对象存储、Embedding 或聊天模型。
+- 页面能访问不代表这些业务可用。初始产品身份由厂家提供，改密流程仍需用户按厂家支持的方法执行。
+- 历史现场证据是 0.1.0 在 OpenShift 4.22.17 手工安装后五类组件及 HTTPS 页面可用。0.3.0 引用相同控制器 digest。
+- 本仓库的新手工指南正在进行新环境现场验证；结果和阻塞以[版本与验证记录](docs/versions.md)为准。Ansible 已通过离线测试，尚未完成真实新集群安装验收。
 
-## 导航
+## 文档导航
 
-| 内容 | 文档 |
+| 内容 | 入口 |
 | --- | --- |
-| 安装前提、每一步命令、预期结果 | [安装指南](docs/installation.md) |
-| 参数、私有状态、镜像与存储 | [配置说明](docs/configuration.md) |
-| 基础验收与业务功能逐项验收 | [验收说明](docs/acceptance.md) |
-| OLM、镜像、PVC、OOM、Route 故障 | [故障排查](docs/troubleshooting.md) |
-| 凭据、权限与公开发布边界 | [安全说明](SECURITY.md) |
-| 0.1.0/0.3.0 比较及历史证据 | [版本与验证记录](docs/versions.md) |
-| 本地开发、测试和更新入口核对 | [维护说明](CONTRIBUTING.md) |
+| 默认：每一步手工命令与预期结果 | [手工安装](docs/installation.md) |
+| 备用：Ansible 安装与重试 | [Ansible 安装](docs/ansible-installation.md) |
+| 实例配置、存储与秘密处理 | [配置说明](docs/configuration.md) |
+| 基础与业务功能验收 | [验收说明](docs/acceptance.md) |
+| OLM、镜像、PVC、OOM、Route | [故障排查](docs/troubleshooting.md) |
+| 权限、凭据与公开发布边界 | [安全说明](SECURITY.md) |
+| 版本比较、现场验证边界 | [验证记录](docs/versions.md) |
+| 本地测试和入口一致性检查 | [维护说明](CONTRIBUTING.md) |
 
-集群级影响：OLM 会按上游 Bundle 安装 CRD、ClusterRole/Binding 等。`WATCH_NAMESPACE` 仅限制控制器监听范围，**不会缩减上游声明的集群级权限**。已有其他 Merak 控制器、旧实例或生产数据时不要直接运行本项目；升级与迁移暂不覆盖。
+OLM 会安装上游 CRD 和集群级 RBAC。`WATCH_NAMESPACE` 只限制监听，不缩减集群级权限。**已有其他 Merak 控制器时，先检查其实际日志；不要只看 OperatorGroup 就开始第二套安装。** 升级、卸载、迁移和恢复暂不覆盖。

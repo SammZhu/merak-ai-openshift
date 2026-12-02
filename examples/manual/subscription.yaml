@@ -1,0 +1,25 @@
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: merak-ai-agent
+  namespace: merak-ai-agent
+  labels:
+    app.kubernetes.io/managed-by: merak-ai-openshift-manual
+spec:
+  name: merak-ai-agent
+  channel: alpha
+  source: certified-operators
+  sourceNamespace: openshift-marketplace
+  startingCSV: merak-ai-agent.v0.3.0
+  installPlanApproval: Manual
+  config:
+    env:
+    - name: WATCH_NAMESPACE
+      value: merak-ai-agent
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi

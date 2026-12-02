@@ -1,8 +1,8 @@
 # 版本与验证记录
 
-## 当前工作流
+## 当前入口与工作流
 
-2026-12-02 建立本仓库。目标 OpenShift 4.22、Merak Operator 0.3.0，在线、amd64、全新独立 namespace。**当前 Ansible 实现尚未在真实集群完成安装/重跑/恢复验收。** 实际完成的本地测试见 CI 和维护说明；不能把历史手工记录改写为新入口已验证。
+2026-12-02 建立本仓库。用户随后明确指定手工步骤为默认入口，Ansible 保留为备用；相应文档和手工 YAML 已同步。目标 OpenShift 4.22、Merak Operator 0.3.0，在线、amd64、全新独立 namespace。**当前 Ansible 实现尚未在真实集群完成安装/重跑/恢复验收。** 实际完成的本地测试见 CI 和维护说明；不能把历史手工记录改写为新入口已验证。
 
 ## 为什么从 OperatorHub 安装
 
@@ -34,3 +34,11 @@ NooBaa 另有独立 S3 接口测试证据：上传下载、分段上传、预签
 - [OLM 升级图与 skipRange](https://olm.operatorframework.io/docs/concepts/olm-architecture/operator-catalog/creating-an-update-graph/)
 - [Ansible kubernetes.core.k8s](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_module.html)
 - [Ansible kubernetes.core.k8s_info](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_info_module.html)
+
+## 本次 0.3.0 手工现场验证（进行中）
+
+使用新环境的 Bastion，只读确认 OpenShift 4.22.22、五节点 Ready、默认 Ceph RBD，以及 certified-operators 中 alpha/0.3.0 可见。
+
+发现环境已有另一个 0.3.0 控制器：OperatorGroup 虽限定其 namespace，但启动日志仍为 Watching all namespaces。未改动该安装，也未创建第二套实例；正在等待原维护者协调或用户授权收窄已有控制器范围。已在该 Bastion 验证手工示例的 `oc process --local` 生成和 `oc create --dry-run=client`，均成功；仅生成仓库外的私有文件，没有创建 CR 或 namespace。不能把预检通过描述为全新手工安装已完成。
+
+公开记录只保留去敏结论，不包含此环境域名、SSH 入口、用户名或口令。后续实际结果再更新本节。

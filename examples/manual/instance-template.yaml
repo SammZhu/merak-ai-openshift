@@ -1,0 +1,81 @@
+# Process ONCE with oc process --local; save outside the repository.
+# The output contains private credentials; never commit or publicly print it.
+apiVersion: template.openshift.io/v1
+kind: Template
+metadata:
+  name: merak-instance-private-config
+parameters:
+- name: NAMESPACE
+  value: merak-ai-agent
+  required: true
+- name: INSTANCE
+  value: merak
+  required: true
+- name: POSTGRES_PASSWORD
+  generate: expression
+  from: '[a-zA-Z0-9]{32}'
+  required: true
+- name: REDIS_PASSWORD
+  generate: expression
+  from: '[a-zA-Z0-9]{32}'
+  required: true
+- name: JWT_SECRET
+  generate: expression
+  from: '[a-zA-Z0-9]{64}'
+  required: true
+objects:
+- apiVersion: merak.example.com/v1alpha1
+  kind: MerakAIAgent
+  metadata:
+    name: ${INSTANCE}
+    namespace: ${NAMESPACE}
+    labels:
+      app.kubernetes.io/managed-by: merak-ai-openshift-manual
+  spec:
+    fullnameOverride: ${INSTANCE}
+    postgres:
+      password: ${POSTGRES_PASSWORD}
+      image:
+        tag: 9.8-1788329541@sha256:3cf7ccce208cac6483b9c4c195664564e321b1e8f2da62553e4d53a6033e1a9e
+      storage:
+        size: 20Gi
+    redis:
+      password: ${REDIS_PASSWORD}
+      image:
+        tag: 9.8-1788329618@sha256:299dacbc6197ad4c297911b9c66d8c1c4ddfbc2cdb47c0ab7af1b34ec2114fa0
+      storage:
+        size: 5Gi
+    backend:
+      image:
+        tag: backend02@sha256:aa1f3e5f268069d8fe0911c0325f16c0c8f01f7e953181a5ca0d28fe52c2ed9b
+      skillData:
+        size: 10Gi
+    scheduler:
+      image:
+        tag: backend02@sha256:aa1f3e5f268069d8fe0911c0325f16c0c8f01f7e953181a5ca0d28fe52c2ed9b
+    web:
+      image:
+        tag: web02@sha256:261d9067cd72c6d791e02524b899d376f9a8f921c94691c3b15841950be7f5eb
+    app:
+      config:
+        ACCESS_TOKEN_EXPIRE_MINUTES: '1440'
+        MINIO_ENDPOINT: localhost:9000
+        MINIO_KNOWLEDGE_BASE_BUCKET: merak-files
+        MINIO_GENERATED_FILE_BUCKET: merak-files
+        MO_HOST: ''
+        MO_PORT: '6001'
+        MO_USER: ''
+        MO_DB: ''
+        MOI_BASE_URL: ''
+        EMBEDDING_MODEL: ''
+        EMBEDDING_API_BASE: ''
+        KB_TABLE_NAME: knowledgebase
+        REDIS_PORT: '6379'
+        REDIS_DB: '0'
+      secrets:
+        SECRET_KEY: ${JWT_SECRET}
+        MINIO_ACCESS_KEY: not-configured
+        MINIO_SECRET_KEY: not-configured
+        MO_PASSWORD: ''
+        MOI_KEY: ''
+        EMBEDDING_API_KEY: ''

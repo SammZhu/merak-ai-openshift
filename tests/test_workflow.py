@@ -140,6 +140,38 @@ class WorkflowTests(unittest.TestCase):
                 self.assertTrue((path.parent / local).exists(), f"Broken link in {path}: {target}")
             for entry in re.findall(r"ansible-playbook\s+([\w./-]+\.yml)", text):
                 self.assertTrue((ANSIBLE / entry).exists(), f"Unknown entry in {path}: {entry}")
+            for entry in re.findall(r"(?:-f\s+)(examples/manual/[\w.-]+\.yaml)", text):
+                self.assertTrue((ROOT / entry).exists(), f"Unknown manual manifest in {path}: {entry}")
+
+    def test_manual_path_is_standalone_and_matches_reviewed_settings(self):
+        manual = ROOT / 'examples/manual'
+        ns = yaml.safe_load((manual / 'namespace.yaml').read_text())
+        group = yaml.safe_load((manual / 'operatorgroup.yaml').read_text())
+        sub = yaml.safe_load((manual / 'subscription.yaml').read_text())
+        template = yaml.safe_load((manual / 'instance-template.yaml').read_text())
+        namespace = ns['metadata']['name']
+        self.assertEqual(group['spec']['targetNamespaces'], [namespace])
+        self.assertEqual(sub['metadata']['namespace'], namespace)
+        self.assertEqual(sub['spec']['installPlanApproval'], 'Manual')
+        self.assertEqual(sub['spec']['startingCSV'], 'merak-ai-agent.v0.3.0')
+        self.assertEqual(sub['spec']['config']['env'], [{'name': 'WATCH_NAMESPACE', 'value': namespace}])
+        self.assertEqual(sub['spec']['config']['resources']['limits']['memory'], '512Mi')
+        self.assertNotEqual(ns['metadata']['labels']['app.kubernetes.io/managed-by'], 'merak-ai-openshift')
+        params = {p['name']: p for p in template['parameters']}
+        for name in ['POSTGRES_PASSWORD', 'REDIS_PASSWORD', 'JWT_SECRET']:
+            self.assertNotIn('value', params[name])
+            self.assertEqual(params[name]['generate'], 'expression')
+        cr = template['objects'][0]
+        self.assertEqual(cr['spec']['postgres']['password'], '${POSTGRES_PASSWORD}')
+        self.assertEqual(cr['spec']['app']['secrets']['SECRET_KEY'], '${JWT_SECRET}')
+        self.assertEqual(cr['spec']['app']['config']['MO_HOST'], '')
+        self.assertEqual(cr['spec']['app']['config']['MINIO_ENDPOINT'], 'localhost:9000')
+        for component in ['postgres', 'redis', 'backend', 'scheduler', 'web']:
+            self.assertRegex(cr['spec'][component]['image']['tag'], r'@sha256:[0-9a-f]{64}$')
+        guide = (ROOT / 'docs/installation.md').read_text()
+        self.assertNotIn('ansible-playbook ', guide)
+        self.assertIn('oc create route edge merak', guide)
+        self.assertIn('set -o noclobber', guide)
 
     def test_native_install_and_retry_with_isolated_mock_api(self):
         with tempfile.TemporaryDirectory(prefix="merak-api-test-") as tmp:

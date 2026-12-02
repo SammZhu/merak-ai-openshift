@@ -1,6 +1,6 @@
 # 故障排查
 
-以下为默认 namespace/instance 的只读参考命令，不是替代 Ansible 的安装入口。自定义 profile 后替换名称；不要把含秘密的完整输出直接贴到公开 Issue。
+默认入口是[手工安装](installation.md)，[Ansible](ansible-installation.md)仅作备用。以下为默认 namespace/instance 的只读排障参考命令。自定义 profile 后替换名称；不要把含秘密的完整输出直接贴到公开 Issue。
 
 | 现象 | 检查与处理 |
 | --- | --- |
@@ -9,7 +9,7 @@
 | OpenShift 版本被拒绝 | 此版本只目标 4.22；先适配并验证，不直接删除断言 |
 | Merak 搜不到 / Catalog 不 Ready | 检查官方目录健康与实际 PackageManifest；本项目不改全局目录，不自动回退到旧 SDK 临时目录 |
 | alpha 头版本不再是 0.3.0 | 审查新 Bundle、升级图、镜像和 CRD；不要自动批准未知版本 |
-| namespace/Subscription/OperatorGroup 已存在 | 当前入口不接管外来安装。选未占用的 namespace，先和其他管理员协调；不要补标签绕过归属保护 |
+| namespace/Subscription/OperatorGroup 已存在 | 不要接管外来安装。选未占用的 namespace，先和其他管理员协调；不要补标签绕过归属保护 |
 | InstallPlan 没批准 | operator.yml 故意使用 Manual；审查后以 merak_approve_installplan=true 调用 install.yml |
 | 计划被拒绝 | 检查其 namespace、CSV 列表和 ownerReferences。不是仅含预期 0.3.0 的本 Subscription 计划就会拒绝，不直接手工批量批准 |
 | ImagePullBackOff | 确认节点 DNS/网络、仓库授权、镜像 digest。Chart 未引用 imagePullSecrets values；由管理员处理实际拉取身份 |

@@ -1,6 +1,16 @@
 # 配置说明
 
-所有命令使用同一个外部 profile。`examples/profile.yml` 是非敏感模板，不是实际环境配置。
+## 默认手工方法
+
+从 `examples/manual/instance-template.yaml` 生成仓库外的私有 `instance.yaml`，再在该私有文件中调整 `objects` 处理后得到的 CR spec（`oc process` 默认输出为 List，CR 在 items 中）。不要改公开模板保存真实服务参数，不要重复生成已有数据库的密码。详细步骤见[手工安装](installation.md)。
+
+手工方法的三个密码直接保存在该私有 YAML 中，不使用下面 Ansible 的三文件状态格式。公开模板和 Ansible 使用相同基础配置和固定镜像 digest，但归属标记不同。
+
+## 备用 Ansible 参数
+
+以下参数表、profile、Vault 和三文件状态目录仅属于[备用 Ansible 方法](ansible-installation.md)，不是手工安装的额外前置步骤。
+
+所有 Ansible 命令使用同一个外部 profile。`examples/profile.yml` 是非敏感模板，不是实际环境配置。
 
 | 参数 | 默认值 / 行为 |
 | --- | --- |

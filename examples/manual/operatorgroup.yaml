@@ -1,0 +1,10 @@
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: merak-manual
+  namespace: merak-ai-agent
+  labels:
+    app.kubernetes.io/managed-by: merak-ai-openshift-manual
+spec:
+  targetNamespaces:
+  - merak-ai-agent
