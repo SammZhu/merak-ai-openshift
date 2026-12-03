@@ -35,10 +35,25 @@ NooBaa 另有独立 S3 接口测试证据：上传下载、分段上传、预签
 - [Ansible kubernetes.core.k8s](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_module.html)
 - [Ansible kubernetes.core.k8s_info](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_info_module.html)
 
-## 本次 0.3.0 手工现场验证（进行中）
+## 本次 0.3.0 手工现场验证（2026-12-03）
 
-使用新环境的 Bastion，只读确认 OpenShift 4.22.22、五节点 Ready、默认 Ceph RBD，以及 certified-operators 中 alpha/0.3.0 可见。
+通过 Bastion，在 OpenShift 4.22.22 / amd64 按默认手工指南完成一次全新安装。五节点 Ready、默认 Ceph RBD、官方 certified-operators 的 alpha 通道提供 0.3.0。Ansible 仍只有离线验证，不能据此声称真实 Ansible 安装、重跑或恢复通过。
 
-发现环境已有另一个 0.3.0 控制器：OperatorGroup 虽限定其 namespace，但启动日志仍为 Watching all namespaces。未改动该安装，也未创建第二套实例；正在等待原维护者协调或用户授权收窄已有控制器范围。已在该 Bastion 验证手工示例的 `oc process --local` 生成和 `oc create --dry-run=client`，均成功；仅生成仓库外的私有文件，没有创建 CR 或 namespace。不能把预检通过描述为全新手工安装已完成。
+| 检查 | 实际结果 |
+| --- | --- |
+| 已有安装 | 获授权后仅通过原 Subscription 注入 WATCH_NAMESPACE；新 Pod 日志确认仅监听自身 namespace，原安装保留 |
+| 变更边界 | 原 Subscription/Deployment 除该变量外的 spec 一致；原 Service/Route/StatefulSet/PVC spec 和 UID 一致；共享 CRD spec/UID、原共享 ClusterRole rules/UID 一致 |
+| OLM | 手工示例创建独立 namespace、OperatorGroup、Manual Subscription；审阅准确计划后批准，CSV Succeeded |
+| 新控制器 | 日志仅监听新 namespace，512Mi 内存限制生效 |
+| 配置与镜像 | oc process --local 一次生成仓库外私有 YAML，client dry-run 后创建 CR；固定 digest 镜像拉取成功 |
+| 组件与存储 | Backend、Scheduler、Web、Redis、PostgreSQL 就绪；三个 PVC Bound，共申请 35Gi；检查时无 Pod 重启 |
+| 健康 | rollout 早于 HTTP 启动；等待数据库迁移及 Application startup complete 后，/health 返回 healthy |
+| 产品账号 | 仅修改新实例自身用户；PATCH 200，新密码登录 200，初始密码 401；私有凭据文件 600 |
+| Route | 额外创建 edge Route，Admitted=True；校验证书的 HTTPS 200，HTTP 302 跳转 HTTPS，经 HTTPS 登录 API 200 |
+| 浏览器 | HTTPS 进入登录页，可见邮箱、密码和继续按钮；未验证完整 UI 业务流程 |
 
-公开记录只保留去敏结论，不包含此环境域名、SSH 入口、用户名或口令。后续实际结果再更新本节。
+根据现场结果补充已有控制器处理、HTTP 就绪等待及改密 API 步骤；备用 Ansible 的健康请求增加重试，离线模拟覆盖首次拒绝连接后成功。
+
+**未测或未配置：**聊天模型、Embedding、对象存储、MatrixOne/MOI、知识库、文件上传下载、Scheduler 业务任务、重启持久化、备份恢复、升级、HA 和容量。基础通过不等于功能或生产验收完成。
+
+公开记录仅含去敏结论，不包含现场域名、SSH 入口、真实口令、私有 YAML 或原始日志；原始备份和私有验证证据保留在仓库之外。

@@ -35,7 +35,7 @@ oc get csv -A | grep -i merak
 oc get deployments -A -l app.kubernetes.io/name=merak-operator
 ```
 
-如果已有安装，由维护者检查该控制器实际 `WATCH_NAMESPACE` 和启动日志。即使它的 OperatorGroup 只指向自己的 namespace，日志仍可能是 `Watching all namespaces`。这种情况下先协调现有维护者收窄范围，再开始第二套安装；不要擅自停止、删除或修改他人的控制器。
+如果已有安装，由维护者检查该控制器实际 `WATCH_NAMESPACE` 和启动日志。即使它的 OperatorGroup 只指向自己的 namespace，日志仍可能是 `Watching all namespaces`。这种情况下先协调现有维护者收窄范围，再开始第二套安装；不要擅自停止、删除或修改他人的控制器。授权后的最小变更步骤见[已有控制器的范围处理](existing-controller-scope.md)。
 
 本手册统一使用 namespace=`merak-ai-agent`、instance=`merak`。如果需要更名，必须同步修改所有手工 YAML、模板参数和命令，不只改一处。
 
@@ -83,7 +83,7 @@ Subscription 已声明：
 - 官方 `certified-operators` 源、`alpha` 通道、`startingCSV: merak-ai-agent.v0.3.0`。
 - `installPlanApproval: Manual`，不会自动批准未来升级。
 - `WATCH_NAMESPACE=merak-ai-agent`，从启动时限定监听范围。
-- 控制器 requests 100m/128Mi、limits 500m/512Mi。512Mi 是针对历史 128Mi OOM 的待验证配置，不是容量保证。
+- 控制器 requests 100m/128Mi、limits 500m/512Mi。512Mi 已通过本次基础启动验证，依据历史 128Mi OOM 调整；不是业务容量保证。
 
 等 Subscription 产生 InstallPlanRef 后获取准确计划名：
 
@@ -186,13 +186,21 @@ oc get pvc -n merak-ai-agent
 
 三个 PVC 应为 Bound，五类组件都 Ready。数据库首次初始化阶段后端可能暂时重启；持续失败则按[排障说明](troubleshooting.md)调查，不反复重建实例。
 
-检查后端健康接口，返回 healthy：
+上游后端没有 HTTP readinessProbe，首次迁移和导入依赖时，Pod/Deployment 可能先显示 Ready/Available，但端口还没监听。先查看日志，确认出现 `Application startup complete`：
+
+```bash
+oc logs deployment/merak-backend -n merak-ai-agent --tail=50
+```
+
+再检查后端健康接口，返回 healthy：
 
 ```bash
 oc exec deployment/merak-backend -n merak-ai-agent -- \
   /app/backend/.venv/bin/python -c \
   'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=10).read().decode())'
 ```
+
+若首次检查暂时 Connection refused，先检查迁移和启动日志，等待后重新执行健康请求；不要把容器 Running 当作 HTTP 已就绪，也不要删除数据库或实例来重试。持续失败则按排障说明处理。
 
 ## 8. 首次访问与初始账号
 
@@ -208,7 +216,29 @@ oc port-forward --address=127.0.0.1 -n merak-ai-agent svc/merak-web 18080:8080
 ssh -N -L 18080:127.0.0.1:18080 <Bastion的SSH别名>
 ```
 
-访问 <http://127.0.0.1:18080>，使用厂家提供的初始账号。按厂家支持的流程处理初始口令，不把口令写进 GitHub。本仓库尚未验证当前 UI 的改密步骤；如果没有确认可用的处理方式，先联系厂家，不将“已修改”当作假定事实。关闭临时访问时 Ctrl+C 结束转发。
+访问 <http://127.0.0.1:18080>，使用厂家提供的初始账号，不把口令写进 GitHub。当前 UI 改密入口未验证；0.3.0 已实测下面的自身用户 API 方法。仅操作本次新实例的产品账号，不使用 OpenShift 管理员身份。
+
+在 Bastion 再开一个终端，将后端仅转发到 loopback：
+
+```bash
+oc port-forward --address=127.0.0.1 -n merak-ai-agent svc/merak-backend 18000:8000
+```
+
+若浏览器不在 Bastion，在个人电脑另开 SSH 转发：
+
+```bash
+ssh -N -L 18000:127.0.0.1:18000 <Bastion的SSH别名>
+```
+
+打开 <http://127.0.0.1:18000/docs>，在当前实例的 API 文档逐项操作。以下 API 请求已实测，Swagger 按钮交互未做端到端验证：
+
+1. 展开 `POST /api/v1/auth/login`，用厂家提供的邮箱及初始密码执行登录，预期 HTTP 200。私下记录响应中自身用户的 `id` 和 `access_token`。
+2. 点击 Authorize，使用该 Bearer access token 授权；不要向其他站点发送 Token 或公开截图。
+3. 展开 `PATCH /api/v1/users/{user_id}`，填写自身 `id`，请求 JSON 只保留 `password` 字段并输入新密码，执行后应返回 200。现场使用随机 16 位、包含大小写字母、数字和特殊字符的密码。
+4. 用新密码重新调用登录应返回 200，初始密码应返回 401。两项都通过才算完成，不只凭 PATCH 成功创建 Route。
+5. 新密码保存到组织密码管理器，或 Bastion 仓库外私有文件（目录 700、文件 600）。清除 Swagger 授权并关闭 API 页面。
+
+如果接口或 schema 不符，停止并联系厂家，不直接修改数据库。完成后在各临时终端 Ctrl+C 结束 port-forward 与 SSH 转发。
 
 ## 9. 单独创建 HTTPS Route
 

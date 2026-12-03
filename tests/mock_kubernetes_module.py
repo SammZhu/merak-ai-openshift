@@ -36,7 +36,13 @@ def obj(k, n, **fields):
 
 
 if p.get("command"):
-    module.exit_json(changed=False, return_code=0, stdout="", stderr="")
+    # A running container can precede the HTTP listener. Require the real Role
+    # to observe and retry a failed health command, not accept rc != 0.
+    count = state.get('_health_calls', 0) + 1
+    state['_health_calls'] = count
+    path.write_text(json.dumps(state))
+    rc = 1 if count == 1 else 0
+    module.exit_json(changed=False, rc=rc, return_code=rc, stdout="", stderr="")
 if p.get("definition"):
     definitions = p["definition"]
     if not isinstance(definitions, list):

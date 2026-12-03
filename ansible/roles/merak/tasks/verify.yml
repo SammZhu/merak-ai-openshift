@@ -108,6 +108,11 @@
     command: >-
       /app/backend/.venv/bin/python -c 'import json,urllib.request; r=urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=10); assert r.status==200; assert json.load(r)["status"]=="healthy"'
   changed_when: false
+  register: merak_backend_health
+  until: merak_backend_health.rc | default(merak_backend_health.return_code | default(1)) | int == 0
+  failed_when: merak_backend_health.rc | default(merak_backend_health.return_code | default(1)) | int != 0
+  retries: 30
+  delay: 5
 
 - name: Validate any Route before following its host
   ansible.builtin.assert:

@@ -200,6 +200,7 @@ class WorkflowTests(unittest.TestCase):
             first = json.loads(fixture.read_text())
             first_password = first["MerakAIAgent/merak"]["spec"]["postgres"]["password"]
             self.assertTrue(first["InstallPlan/fake-plan"]["spec"]["approved"])
+            self.assertGreaterEqual(first['_health_calls'], 2)
             self.assertNotIn("Route/merak", first)
             result = run_playbook(ANSIBLE / "install.yml", "-e", json.dumps(settings), extra_env=env)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
