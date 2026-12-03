@@ -202,6 +202,8 @@ oc exec deployment/merak-backend -n merak-ai-agent -- \
 
 若首次检查暂时 Connection refused，先检查迁移和启动日志，等待后重新执行健康请求；不要把容器 Running 当作 HTTP 已就绪，也不要删除数据库或实例来重试。持续失败则按排障说明处理。
 
+**持久化检查：** 在上传文档或开始记录需要保留的会话前，按[重启前核对 PostgreSQL 数据目录](acceptance.md#重启前核对-postgresql-数据目录)检查实际目录和 PVC 的对应关系。当前验收的镜像与 Chart 组合存在[挂载路径不匹配](troubleshooting.md#postgresql-重启后数据丢失)。PVC Bound 和 HTTP 健康都不能确认数据库文件落在卷上。
+
 ## 8. 首次访问与初始账号
 
 在 Bastion 另开一个终端，同一 kubeconfig：

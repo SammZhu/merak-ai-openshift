@@ -57,3 +57,12 @@ oc logs -n merak-ai-agent merak-postgres-0 --tail=100
 随后进行了[三轮复测](versions.md#知识库问答复测)，均快速返回，本轮未复现一直等待。第一次原问题只确认了正确回复；显式要求检索和再次发送原问题这两轮均在日志中确认了检索。
 
 原异常原因仍未确认。现有证据无法区分该次模型响应为空，还是 Merak 在处理响应时丢失了事件。复查时记录发送时间，关联 Backend、查询 Embedding 日志和会话事件；仅凭 HTTP 200 或页面仍在等待，无法判断 Agent 是否仍在执行。
+
+
+## PostgreSQL 重启后数据丢失
+
+2026-12-03，在 Merak Operator 0.3.0 的手工实例中依次重建 PostgreSQL、MatrixOne 和 Backend Pod。6 个 PVC 的 UID、PV 绑定和 Bound 状态均保持一致。Backend 健康接口恢复为 healthy，但原聊天记录和知识库列表不再可见，产品管理员回到初始化状态。
+
+PostgreSQL 新 Pod 的日志出现 `initdb`，随后 Backend 在空库执行迁移并重新创建初始管理员。Chart 把 PostgreSQL PVC 挂在 `/var/lib/postgresql`，现场使用的 Red Hat PostgreSQL 18 镜像实际使用 `/var/lib/pgsql/data/userdata`。`SHOW data_directory` 与 `df` 确认实际目录在容器的 `overlay` 可写层，PVC 挂载目录未发现 `PG_VERSION`。因此 Pod 被替换时，新容器没有接续旧数据库。
+
+旧 DOCX 的 MOI 任务和产物仍在专用卷上，不能据此判断 PostgreSQL 会话及知识库元数据可恢复。本轮没有完成旧数据库恢复。保留现有 PVC 和 MOI 产物。若管理员被重新初始化，先限制应用入口访问，再按组织流程处置账号。产品方应将 PVC 挂载配置与所用镜像的实际数据目录对齐，再用合成数据按[重启前检查](acceptance.md#重启前核对-postgresql-数据目录)和重启后复核进行验收。

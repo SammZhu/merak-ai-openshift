@@ -33,6 +33,8 @@
 - 历史现场证据是 0.1.0 在 OpenShift 4.22.17 手工安装后五类组件及 HTTPS 页面可用。0.3.0 引用相同控制器 digest。
 - 2026-12-03 已在 OpenShift 4.22.22 完成 0.3.0 全新手工基础安装和清理后的复验，改密、浏览器 HTTPS 登录和多轮聊天均通过；边界以[版本与验证记录](docs/versions.md)为准。备用基础安装 Ansible 仅通过离线测试，尚未完成真实新集群安装验收；知识库扩展另有现场记录。
 
+**已知持久化缺陷：** 当前验收的 Merak 0.3.0 Chart 和 PostgreSQL 镜像组合存在[数据目录与 PVC 挂载不匹配](docs/troubleshooting.md#postgresql-重启后数据丢失)。在修复并通过重验前，勿在需要保留数据的实例上替换 PostgreSQL Pod；启用业务前先做[数据目录检查](docs/acceptance.md#重启前核对-postgresql-数据目录)。
+
 ## 文档导航
 
 | 内容 | 入口 |
