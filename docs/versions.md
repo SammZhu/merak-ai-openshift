@@ -81,8 +81,9 @@ NooBaa 另有独立 S3 接口测试证据：上传下载、分段上传、预签
 | Markdown 批量上传 | Bastion 使用 `curl` 显式提交两份样例 Markdown，Merak 返回 201，MOI 返回 200，两份状态均为 completed。Swagger 批量表单实际显示文本框，未提供文件选择器 |
 | PDF 上传及索引 | 从 Merak 页面导入一份文本 PDF，HTTP 201，状态 completed，生成 16 个切片；本轮未验证该 PDF 的检索问答 |
 | DOCX 检索问答 | DOCX 上传 HTTP 201，状态 completed，生成 3 个切片。显式要求检索后，Agent 调用 `load_knowledgebase`，查询 Embedding 返回 200，检索返回 3 条结果；回复给出 `kubeVersion` 并引用上传的 DOCX |
+| 单次定时任务 | 到点自动触发，只有 1 条执行记录，来源为 `cron`，状态为 `success`，约 3.6 秒。关联会话回复 `SCHEDULER-CHECK-OK`。任务自动转为 `ended`，无下次执行时间，Scheduler 日志确认已从调度队列移除 |
 
-本轮的 [Markdown 导入 415](troubleshooting.md#markdown-批量导入返回-415) 和 [会话一直显示等待](troubleshooting.md#知识库会话一直显示等待) 分别记录。[Swagger 批量表单限制](troubleshooting.md#swagger-批量导入没有文件选择器)单独记录，原 415 原因仍未确认。会话等待异常在下方复测中未复现，原因仍未确认。文件下载和生产访问控制不属于本轮通过项。
+本轮的 [Markdown 导入 415](troubleshooting.md#markdown-批量导入返回-415) 和 [会话一直显示等待](troubleshooting.md#知识库会话一直显示等待) 分别记录。[Swagger 批量表单限制](troubleshooting.md#swagger-批量导入没有文件选择器)单独记录，原 415 原因仍未确认。会话等待异常在下方复测中未复现，原因仍未确认。文件下载和生产访问控制不属于本轮通过项。定时任务验收覆盖单次自动执行，周期任务与故障恢复未验证。
 
 
 ### 知识库问答复测
