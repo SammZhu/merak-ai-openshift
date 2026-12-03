@@ -82,4 +82,17 @@ NooBaa 另有独立 S3 接口测试证据：上传下载、分段上传、预签
 | PDF 上传及索引 | 从 Merak 页面导入一份文本 PDF，HTTP 201，状态 completed，生成 16 个切片；本轮未验证该 PDF 的检索问答 |
 | DOCX 检索问答 | DOCX 上传 HTTP 201，状态 completed，生成 3 个切片。显式要求检索后，Agent 调用 `load_knowledgebase`，查询 Embedding 返回 200，检索返回 3 条结果；回复给出 `kubeVersion` 并引用上传的 DOCX |
 
-本轮的 [Markdown 导入 415](troubleshooting.md#markdown-批量导入返回-415) 和 [会话一直显示等待](troubleshooting.md#知识库会话一直显示等待) 分别记录。[Swagger 批量表单限制](troubleshooting.md#swagger-批量导入没有文件选择器)单独记录，原 415 原因仍未确认。后续成功的 DOCX 问答不代表会话等待异常已解决。文件下载和生产访问控制不属于本轮通过项。
+本轮的 [Markdown 导入 415](troubleshooting.md#markdown-批量导入返回-415) 和 [会话一直显示等待](troubleshooting.md#知识库会话一直显示等待) 分别记录。[Swagger 批量表单限制](troubleshooting.md#swagger-批量导入没有文件选择器)单独记录，原 415 原因仍未确认。会话等待异常在下方复测中未复现，原因仍未确认。文件下载和生产访问控制不属于本轮通过项。
+
+
+### 知识库问答复测
+
+使用同一已绑定知识库的 AI 伙伴、同一 MaaS 模型和已索引的 DOCX。三轮都保存了包含 `kubeVersion` 和 DOCX 来源的回复。用 Backend、查询 Embedding 日志与会话记录交叉核对，以工具调用作为检索通过的证据。
+
+| 轮次 | 结果 | 是否确认检索 |
+| --- | --- | --- |
+| 原问题 | 约 2 秒返回，答案和来源正确 | 未在该轮日志观察到 `load_knowledgebase` 或查询 Embedding，不能据回复判定检索通过 |
+| 显式要求先检索并注明来源 | 约 4 秒返回，答案和来源正确 | 确认 `load_knowledgebase` 执行，查询 Embedding 返回 HTTP 200，检索返回 3 条结果 |
+| 再发一次原问题 | 约 3 秒返回，答案和来源正确 | 确认 `load_knowledgebase` 执行，查询 Embedding 返回 HTTP 200，检索返回 3 条结果 |
+
+**本轮未复现页面一直等待，原因仍未确认。** 两次原问题都答对，但只有第二次观察到检索调用。见[故障排查记录](troubleshooting.md#知识库会话一直显示等待)。
