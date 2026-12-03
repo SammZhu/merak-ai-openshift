@@ -78,7 +78,8 @@ NooBaa 另有独立 S3 接口测试证据：上传下载、分段上传、预签
 | 登录与入口 | 自身用户改密返回 200，新口令登录返回 200，初始口令返回 401；HTTPS Route 指向 Web、edge/Redirect、Admitted=True，HTTPS 返回 200，浏览器用新口令登录成功 |
 | 聊天 | 私有 MaaS 模型连接测试通过，首轮算术答对；同一会话追问正确回忆测试代号，刷新后两轮消息可见 |
 | 知识库依赖 | 私有 NooBaa 桶与三个新增 PVC Bound；MatrixOne、Ollama 和 MOI API 兼容服务就绪，本地 Embedding 模型加载成功 |
+| Markdown 批量上传 | Bastion 使用 `curl` 显式提交两份样例 Markdown，Merak 返回 201，MOI 返回 200，两份状态均为 completed。Swagger 批量表单实际显示文本框，未提供文件选择器 |
 | PDF 上传及索引 | 从 Merak 页面导入一份文本 PDF，HTTP 201，状态 completed，生成 16 个切片；本轮未验证该 PDF 的检索问答 |
 | DOCX 检索问答 | DOCX 上传 HTTP 201，状态 completed，生成 3 个切片。显式要求检索后，Agent 调用 `load_knowledgebase`，查询 Embedding 返回 200，检索返回 3 条结果；回复给出 `kubeVersion` 并引用上传的 DOCX |
 
-本轮的 [Markdown 导入 415](troubleshooting.md#markdown-批量导入返回-415) 和 [会话一直显示等待](troubleshooting.md#知识库会话一直显示等待) 分别记录。后续成功的 DOCX 问答不代表这两项异常已解决。文件下载和生产访问控制不属于本轮通过项。
+本轮的 [Markdown 导入 415](troubleshooting.md#markdown-批量导入返回-415) 和 [会话一直显示等待](troubleshooting.md#知识库会话一直显示等待) 分别记录。[Swagger 批量表单限制](troubleshooting.md#swagger-批量导入没有文件选择器)单独记录，原 415 原因仍未确认。后续成功的 DOCX 问答不代表会话等待异常已解决。文件下载和生产访问控制不属于本轮通过项。

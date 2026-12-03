@@ -93,7 +93,7 @@ Chart 未渲染 `MINIO_USE_SSL`，因此本实验复用了 Dify 工程的集群�
 
 1. 在产品“资源 → 知识库管理”创建自己的知识库，选择 MatrixOne；本实验建议关闭公开，仅用无敏感内容。
 2. 准备 [Aurora 示例](../lab/fixtures/aurora-runbook.md)和[无关文档](../lab/fixtures/garden-notes.md)。早期 Markdown 验收通过产品的批量导入 API `POST /api/v1/files/import-files` 上传，再在 UI 验证状态。后续重新安装验收中，产品页面成功导入了文本 PDF，DOCX 也完成索引与检索问答。
-3. 可通过该实例后端的 `/docs`，使用产品 Bearer Token 调用上述接口：`knowledgebase_id` 为刚创建的 ID，`files` 选择两份文件；预期 201。后端仅通过 loopback port-forward 访问，操作方式见[首次账号步骤](installation.md#8-首次访问与初始账号)。不要把 Token 保存到公开材料。
+3. 按下方 [Bastion 批量上传](#bastion-批量上传)操作。Merak 0.3.0 的 Swagger 将该接口的 `files` 显示为字符串输入，没有文件选择器。
 4. 回到知识库文档列表，等待两份文档显示“已完成”；点击文档名，确认切片正文正确。单文件 `import-file` 只存原始文件，**不会启动向量化**，不能代替批量导入接口。
 5. “团队 → 新建 AI 伙伴 → 新增数字员工”，配置已验证的聊天模型，在 Knowledge Bases 中添加该知识库。没有完成导入的空知识库可能不能作为可用资源选入。
 6. 指令可写：“回答前必须调用 load_knowledgebase。只根据检索结果回答，并注明文件名；没有的信息明确说未提供。”
@@ -103,6 +103,35 @@ Chart 未渲染 `MINIO_USE_SSL`，因此本实验复用了 Dify 工程的集群�
 成功标准是文件在私有桶中可读、解析任务完成、数据库有真实向量、检索命中来源、聊天实际调用检索工具；仅页面可访问或仅返回 job ID 不算通过。
 
 重新安装验收与失败案例见[版本与验证记录](versions.md#清理后重新手工安装与业务验收2026-12-03)和[故障排查](troubleshooting.md#markdown-批量导入返回-415)。
+
+### Bastion 批量上传
+
+在 Bastion 的一个终端启动后端端口转发，等待显示 `Forwarding from 127.0.0.1:18000 -> 8000`，并保持该终端运行。
+
+```bash
+oc port-forward --address=127.0.0.1 -n merak-ai-agent svc/merak-backend 18000:8000
+```
+
+在 Bastion 的另一个 Bash 终端进入仓库根目录。把 `KB_ID` 替换为私有测试知识库的 UUID。使用当前 Merak 产品账号登录响应里的 `access_token`，在提示时粘贴 Token 本身。
+
+```bash
+cd ~/merak-ai-openshift
+curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:18000/health
+
+KB_ID='<测试知识库 UUID>'
+read -r -s -p 'Merak access_token: ' MERAK_TOKEN
+printf '\n'
+printf 'Authorization: Bearer %s\n' "$MERAK_TOKEN" | \
+  curl --noproxy '*' -sS --max-time 60 -H @- \
+    -F "knowledgebase_id=$KB_ID" \
+    -F 'files=@lab/fixtures/aurora-runbook.md;filename=aurora-runbook.md;type=text/markdown' \
+    -F 'files=@lab/fixtures/garden-notes.md;filename=garden-notes.md;type=text/markdown' \
+    -w '\nMerak 上传 HTTP %{http_code}\n' \
+    http://127.0.0.1:18000/api/v1/files/import-files
+unset MERAK_TOKEN
+```
+
+健康检查应返回 `{"status":"healthy"}`；若失败，先恢复转发再上传。批量上传预期 HTTP 201，两条文件记录共享一个非空 `job_id`。验收时 MOI 返回 200，两份文件都从 `pending` 变为 `completed`。不要公开 Token 或完整上传响应。
 
 ## 6. 当前限制
 

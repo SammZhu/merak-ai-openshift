@@ -40,9 +40,15 @@ oc logs -n merak-ai-agent merak-postgres-0 --tail=100
 
 ## Markdown 批量导入返回 415
 
-2026-12-03 的重新安装验收中，从 Swagger 发送 Markdown 批量导入请求时，MOI API 兼容服务返回 HTTP 415，Merak 批量导入接口向调用端返回 HTTP 500。兼容服务这一分支按实际收到的文件名后缀判断，接受 `.md`、`.txt`、`.pdf`、`.docx`。当次未记录收到的实际文件名，因此无法确定 Swagger 选中的文件名发生了什么变化，也不能认定是 MIME 类型不匹配。
+2026-12-03 的重新安装验收中，一次 Markdown 批量导入中，MOI API 兼容服务返回 HTTP 415，Merak 批量导入接口向调用端返回 HTTP 500。兼容服务这一分支按实际收到的文件名后缀判断，接受 `.md`、`.txt`、`.pdf`、`.docx`。当次未记录收到的实际文件名，因此无法确认这次 415 的直接原因。
 
-排查时先核对所选文件的真实后缀。可以在 Bastion 使用同一批量接口，显式指定 multipart 文件名（例如 `filename=aurora-runbook.md`），再检查是否返回 201 及最终文件状态。本轮未验证该方式能否复现或消除 415。失败可能发生在原文件和记录已保存之后，重试前先查看文档列表。
+后续在 Bastion 用 `curl` 向同一批量接口显式提交两份仓库样例 Markdown，Merak 返回 201，MOI 返回 200，两份文件均完成向量化。这次未复现 415，原请求在 MOI 侧的实际文件名仍未知。失败可能发生在原文件和记录已保存之后，重试前先查看文档列表。
+
+## Swagger 批量导入没有文件选择器
+
+本次实例的 OpenAPI 3.1 将 `POST /api/v1/files/import-files` 的 `files` 声明为数组，元素以 `contentMediaType: application/octet-stream` 标记。实际 Swagger UI 显示 `array<string>`、文本框和 **Add string item**，没有文件选择器。填写文件名或粘贴正文不能代替 multipart 文件项。单文件 `import-file` 返回 201 也只代表保存原文，不会触发向量化。
+
+批量上传请用[已验证的 Bastion 命令](knowledge-lab.md#bastion-批量上传)。Swagger 表单问题单独记录，暂无证据表明它导致了原来的 415。
 
 ## 知识库会话一直显示等待
 
