@@ -92,7 +92,7 @@ Chart 未渲染 `MINIO_USE_SSL`，因此本实验复用了 Dify 工程的集群�
 ## 5. 上传与知识问答
 
 1. 在产品“资源 → 知识库管理”创建自己的知识库，选择 MatrixOne；本实验建议关闭公开，仅用无敏感内容。
-2. 准备 [Aurora 示例](../lab/fixtures/aurora-runbook.md)和[无关文档](../lab/fixtures/garden-notes.md)。本次现场通过产品的批量导入 API `POST /api/v1/files/import-files` 上传，再在 UI 验证状态；UI“导入文档”的文件选择器上传动作未单独实测。
+2. 准备 [Aurora 示例](../lab/fixtures/aurora-runbook.md)和[无关文档](../lab/fixtures/garden-notes.md)。早期 Markdown 验收通过产品的批量导入 API `POST /api/v1/files/import-files` 上传，再在 UI 验证状态。后续重新安装验收中，产品页面成功导入了文本 PDF，DOCX 也完成索引与检索问答。
 3. 可通过该实例后端的 `/docs`，使用产品 Bearer Token 调用上述接口：`knowledgebase_id` 为刚创建的 ID，`files` 选择两份文件；预期 201。后端仅通过 loopback port-forward 访问，操作方式见[首次账号步骤](installation.md#8-首次访问与初始账号)。不要把 Token 保存到公开材料。
 4. 回到知识库文档列表，等待两份文档显示“已完成”；点击文档名，确认切片正文正确。单文件 `import-file` 只存原始文件，**不会启动向量化**，不能代替批量导入接口。
 5. “团队 → 新建 AI 伙伴 → 新增数字员工”，配置已验证的聊天模型，在 Knowledge Bases 中添加该知识库。没有完成导入的空知识库可能不能作为可用资源选入。
@@ -102,10 +102,12 @@ Chart 未渲染 `MINIO_USE_SSL`，因此本实验复用了 Dify 工程的集群�
 
 成功标准是文件在私有桶中可读、解析任务完成、数据库有真实向量、检索命中来源、聊天实际调用检索工具；仅页面可访问或仅返回 job ID 不算通过。
 
+重新安装验收与失败案例见[版本与验证记录](versions.md#清理后重新手工安装与业务验收2026-12-03)和[故障排查](troubleshooting.md#markdown-批量导入返回-415)。
+
 ## 6. 当前限制
 
 - 兼容服务只实现 Merak 所需协议子集，不提供原厂 MOI UI、工作流平台或服务支持。它只访问配置中的本地 embedder，不跟随上游请求中硬编码的外部 EmbedNode 地址。
-- 代码支持 UTF-8 TXT/MD、文本 PDF、DOCX；本次现场验收为 Markdown，PDF/DOCX 未做完整现场验收。无 OCR；扫描件、加密 PDF、超过 100 页 PDF、单文件超过 10MiB 或一次超过四个文件会被拒绝或明确失败。
+- 代码支持 UTF-8 TXT/MD、文本 PDF、DOCX；历史验收通过 Markdown；重新安装验收通过文本 PDF 上传和索引，以及 DOCX 上传、索引和检索问答。无 OCR；扫描件、加密 PDF、超过 100 页 PDF、单文件超过 10MiB 或一次超过四个文件会被拒绝或明确失败。
 - 单进程串行处理，任务/产物存 PVC，最多 128 个任务；未做 HA、队列恢复或自动归档。重启时将未完成任务标为失败，需重新提交；这不是备份恢复机制。
 - 文件详情的直接 URL 指向内部对象存储，浏览器不能直接访问该内部域名。文件访问控制和下载体验尚未达到生产验收要求；本实验只放合成数据，详细现场问题私有保留。
 - 更换 Embedding 模型或模型版本应重建索引；相同维度不等于向量空间相同。

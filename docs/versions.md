@@ -35,7 +35,7 @@ NooBaa 另有独立 S3 接口测试证据：上传下载、分段上传、预签
 - [Ansible kubernetes.core.k8s](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_module.html)
 - [Ansible kubernetes.core.k8s_info](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_info_module.html)
 
-## 本次 0.3.0 手工现场验证（2026-12-03）
+## 首次 0.3.0 手工现场验证（2026-12-03）
 
 通过 Bastion，在 OpenShift 4.22.22 / amd64 按默认手工指南完成一次全新安装。五节点 Ready、默认 Ceph RBD、官方 certified-operators 的 alpha 通道提供 0.3.0。Ansible 仍只有离线验证，不能据此声称真实 Ansible 安装、重跑或恢复通过。
 
@@ -62,6 +62,23 @@ NooBaa 另有独立 S3 接口测试证据：上传下载、分段上传、预签
 
 额外处理：RWO 卷滚动更新等待、MatrixOne 角色授权、原 Chart 未渲染知识库任务模块需要的 REDIS_PASSWORD。保留原 Redis 认证，不公开桶。应用下载路径及访问控制仍存在限制，私有记录保留具体证据。
 
-**仍未验收：**原厂 MOI、RAGFlow、PDF/DOCX 完整现场流程、OCR、生成文件直链、文件生产访问控制、Scheduler 业务任务、重启数据恢复、备份恢复、升级、HA 和容量。
+**仍未验收：**原厂 MOI、RAGFlow、OCR、生成文件直链、文件生产访问控制、Scheduler 业务任务、重启数据恢复、备份恢复、升级、HA 和容量。
 
 公开记录仅含去敏结论，不包含现场域名、SSH 入口、真实口令、私有 YAML 或原始日志；原始备份和私有验证证据保留在仓库之外。
+
+
+## 清理后重新手工安装与业务验收（2026-12-03）
+
+在 OpenShift 4.22.22 / amd64 上清理旧 Merak 项目后，从 Bastion 按手工指南重新安装 Operator 0.3.0。安装人员执行文档步骤，验收人员复核输出和只读日志。备用基础安装 Ansible 不在本轮范围内；知识库依赖通过可选扩展的两个 Ansible Playbook 部署并接入。
+
+| 验收项 | 实际结果 |
+| --- | --- |
+| Operator | certified-operators 的 alpha 通道提供 0.3.0；人工批准对应 InstallPlan，CSV Succeeded，控制器 rollout 完成；日志确认只监听安装 namespace |
+| 实例与健康 | 五个应用组件就绪，三个基础 PVC Bound，Backend /health 返回 healthy。Backend 首次启动有 3 次重启，最近一次失败日志显示 PostgreSQL 拒绝连接；随后恢复 |
+| 登录与入口 | 自身用户改密返回 200，新口令登录返回 200，初始口令返回 401；HTTPS Route 指向 Web、edge/Redirect、Admitted=True，HTTPS 返回 200，浏览器用新口令登录成功 |
+| 聊天 | 私有 MaaS 模型连接测试通过，首轮算术答对；同一会话追问正确回忆测试代号，刷新后两轮消息可见 |
+| 知识库依赖 | 私有 NooBaa 桶与三个新增 PVC Bound；MatrixOne、Ollama 和 MOI API 兼容服务就绪，本地 Embedding 模型加载成功 |
+| PDF 上传及索引 | 从 Merak 页面导入一份文本 PDF，HTTP 201，状态 completed，生成 16 个切片；本轮未验证该 PDF 的检索问答 |
+| DOCX 检索问答 | DOCX 上传 HTTP 201，状态 completed，生成 3 个切片。显式要求检索后，Agent 调用 `load_knowledgebase`，查询 Embedding 返回 200，检索返回 3 条结果；回复给出 `kubeVersion` 并引用上传的 DOCX |
+
+本轮的 [Markdown 导入 415](troubleshooting.md#markdown-批量导入返回-415) 和 [会话一直显示等待](troubleshooting.md#知识库会话一直显示等待) 分别记录。后续成功的 DOCX 问答不代表这两项异常已解决。文件下载和生产访问控制不属于本轮通过项。
