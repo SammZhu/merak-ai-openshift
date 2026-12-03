@@ -266,7 +266,7 @@ curl -sS -o /dev/null --connect-timeout 10 --max-time 30 \
 
 ## 10. 验收与保存
 
-按[验收说明](acceptance.md)逐项记录。基础通过条件是 CSV、控制器监听范围、五类组件、PVC、后端健康、Route 和浏览器访问；**不等于模型对话、知识库、文件服务和恢复全部可用**。
+先按[模型与聊天指南](model-chat.md)配置自己的 API 并测试，再按[验收说明](acceptance.md)逐项记录。基础通过条件是 CSV、控制器监听范围、五类组件、PVC、后端健康、Route 和浏览器访问；**不等于模型对话、知识库、文件服务和恢复全部可用**。
 
 保存私有的 `instance.yaml`、kubeconfig 和必要的去敏操作记录；不要公开完整 CR/Secret 或原始应用日志。重试只观察或重跑失败的等待命令，不重新生成密码，不直接删除 CR/namespace/PVC。升级、卸载和数据库恢复不属于本手册。
 
