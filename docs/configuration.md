@@ -103,3 +103,7 @@ ansible-playbook install.yml \
 `imagePullSecrets` 虽出现在上游 values，但没有被实际 Pod 模板引用。本项目不提供一个无效的同名参数；私有仓库拉取必须由管理员使用受支持的集群/ServiceAccount 配置解决。不要直接修改渲染后的 Deployment 当作持久方案，下一次 Helm reconciliation 可能覆盖它。
 
 同理，上游 `web.ingress` 不产生资源，公网入口由独立 `expose.yml` 管理。此项目不修改全局路由器、DNS 或证书。
+
+## 可选知识库实验
+
+[知识库扩展](knowledge-lab.md)提供已有 NooBaa 场景下的专用私有桶、CPU Embedding、MatrixOne 与自建 MOI API 兼容服务的 Ansible 部署和配置。它仅支持已手工创建的独立验证实例，不是通用客户依赖安装器。HTTPS S3 的 Chart 限制仍然存在；该实验只验证集群内 HTTP NooBaa，不表示 HTTPS 适配已完成。Redis 任务密码字段的额外补丁和文件下载限制也必须按实验文档处理。

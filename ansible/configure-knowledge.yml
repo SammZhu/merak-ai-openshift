@@ -1,0 +1,243 @@
+---
+- name: Connect only the separate manual Merak instance to lab dependencies
+  hosts: controller
+  gather_facts: false
+  vars:
+    kb_namespace: merak-ai-agent
+  tasks:
+    - name: Require explicit lab configuration and private bootstrap credential
+      ansible.builtin.assert:
+        that:
+          - kb_namespace == 'merak-ai-agent'
+          - kb_allow_compat | default(false) | bool
+          - kb_initial_root_password is defined
+          - merak_manual_state_dir is defined
+          - not ansible_check_mode
+    - name: Read only the separate namespace and current instance
+      kubernetes.core.k8s_info:
+        api_version: merak.example.com/v1alpha1
+        kind: MerakAIAgent
+        name: merak
+        namespace: "{{ kb_namespace }}"
+      register: kb_instance
+      no_log: true
+    - name: Require the manual instance
+      ansible.builtin.assert:
+        that:
+          - kb_instance.resources | length == 1
+          - kb_instance.resources[0].metadata.labels['app.kubernetes.io/managed-by'] == 'merak-ai-openshift-manual'
+    - name: Read namespace-local dependency credentials
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: merak-kb-lab
+        namespace: "{{ kb_namespace }}"
+      register: kb_secret
+      no_log: true
+    - name: Wait for this namespace's private bucket
+      kubernetes.core.k8s_info:
+        api_version: objectbucket.io/v1alpha1
+        kind: ObjectBucketClaim
+        name: merak-files-validation
+        namespace: "{{ kb_namespace }}"
+      register: kb_bucket
+      until: kb_bucket.resources | length == 1 and kb_bucket.resources[0].status.phase | default('') == 'Bound'
+      retries: 60
+      delay: 5
+    - name: Read provisioned bucket settings
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: merak-files-validation
+        namespace: "{{ kb_namespace }}"
+      register: kb_obc_config
+    - name: Read private bucket credentials
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: merak-files-validation
+        namespace: "{{ kb_namespace }}"
+      register: kb_obc_secret
+      no_log: true
+    - name: Preserve the pre-knowledge instance privately once
+      ansible.builtin.copy:
+        dest: "{{ merak_manual_state_dir }}/instance-before-knowledge.json"
+        content: "{{ kb_instance.resources[0] | to_nice_json }}"
+        mode: '0600'
+        force: false
+      no_log: true
+    - name: Wait for local database and model readiness
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: StatefulSet
+        namespace: "{{ kb_namespace }}"
+        name: "{{ item }}"
+      register: kb_workload
+      until: kb_workload.resources | length == 1 and kb_workload.resources[0].status.readyReplicas | default(0) | int == 1
+      retries: 120
+      delay: 5
+      loop: [merak-matrixone, merak-embedder, merak-moi-compat]
+    - name: Initialize new MatrixOne database using private stdin
+      ansible.builtin.command:
+        argv:
+          - oc
+          - exec
+          - -i
+          - deployment/merak-backend
+          - -n
+          - "{{ kb_namespace }}"
+          - --
+          - /app/backend/.venv/bin/python
+          - -c
+          - "{{ lookup('file', '../lab/moi-compat/init_database.py') }}"
+        stdin: "{{ {'root_password': kb_secret.resources[0].data.ROOT_PASSWORD | b64decode, 'initial_root_password': kb_initial_root_password, 'app_password': kb_secret.resources[0].data.MO_PASSWORD | b64decode} | to_json }}"
+      register: kb_database
+      no_log: true
+      changed_when: false
+    - name: Preserve database functional check without credentials
+      ansible.builtin.copy:
+        dest: "{{ merak_manual_state_dir }}/database-ready.json"
+        content: "{{ kb_database.stdout }}"
+        mode: '0600'
+    - name: Define only the new knowledge connection settings
+      ansible.builtin.set_fact:
+        kb_app_patch:
+          config:
+            MINIO_ENDPOINT: "{{ kb_obc_config.resources[0].data.BUCKET_HOST }}:80"
+            MINIO_KNOWLEDGE_BASE_BUCKET: "{{ kb_obc_config.resources[0].data.BUCKET_NAME }}"
+            MINIO_GENERATED_FILE_BUCKET: "{{ kb_obc_config.resources[0].data.BUCKET_NAME }}"
+            MO_HOST: merak-matrixone
+            MO_PORT: '6001'
+            MO_USER: sys:merak_kb:merak_kb_role
+            MO_DB: merak_knowledge
+            MOI_BASE_URL: http://merak-moi-compat:8080
+            EMBEDDING_MODEL: openai/nomic-embed-text
+            EMBEDDING_API_BASE: http://merak-moi-compat:8080/v1
+            KB_TABLE_NAME: knowledge_chunks
+          secrets:
+            MINIO_ACCESS_KEY: "{{ kb_obc_secret.resources[0].data.AWS_ACCESS_KEY_ID | b64decode }}"
+            MINIO_SECRET_KEY: "{{ kb_obc_secret.resources[0].data.AWS_SECRET_ACCESS_KEY | b64decode }}"
+            MO_PASSWORD: "{{ kb_secret.resources[0].data.MO_PASSWORD | b64decode }}"
+            MOI_KEY: "{{ kb_secret.resources[0].data.MOI_KEY | b64decode }}"
+            EMBEDDING_API_KEY: "{{ kb_secret.resources[0].data.EMBEDDING_API_KEY | b64decode }}"
+      no_log: true
+    - name: Inspect the application Secret for the missing Redis password field
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: merak-app-secret
+        namespace: "{{ kb_namespace }}"
+      register: kb_app_secret
+      no_log: true
+    - name: Restart only when connection settings change
+      ansible.builtin.set_fact:
+        kb_needs_restart: "{{ kb_instance.resources[0].spec.app | combine(kb_app_patch, recursive=true) != kb_instance.resources[0].spec.app or kb_app_secret.resources[0].data.REDIS_PASSWORD | default('') != (kb_instance.resources[0].spec.redis.password | b64encode) }}"
+      no_log: true
+    - name: Supply the existing Redis password to the Agent layer without changing Redis authentication
+      kubernetes.core.k8s:
+        state: patched
+        merge_type: merge
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: merak-app-secret, namespace: "{{ kb_namespace }}"}
+          data:
+            REDIS_PASSWORD: "{{ kb_instance.resources[0].spec.redis.password | b64encode }}"
+      no_log: true
+      diff: false
+      when: kb_app_secret.resources[0].data.REDIS_PASSWORD | default('') != (kb_instance.resources[0].spec.redis.password | b64encode)
+    - name: Configure knowledge services and stop the backend for RWO handoff
+      kubernetes.core.k8s:
+        state: patched
+        merge_type: merge
+        definition:
+          apiVersion: merak.example.com/v1alpha1
+          kind: MerakAIAgent
+          metadata:
+            name: merak
+            namespace: "{{ kb_namespace }}"
+            resourceVersion: "{{ kb_instance.resources[0].metadata.resourceVersion }}"
+          spec:
+            backend: {replicaCount: 0}
+            app: "{{ kb_app_patch }}"
+      no_log: true
+      diff: false
+      when: kb_needs_restart | bool
+    - name: Wait until the old backend Pods have released the RWO volume
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Pod
+        namespace: "{{ kb_namespace }}"
+        label_selectors: [app=merak-backend]
+      register: kb_backend_stopped
+      until: kb_backend_stopped.resources | length == 0
+      retries: 60
+      delay: 3
+      when: kb_needs_restart | bool
+    - name: Confirm the controller rendered the new connection settings
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: merak-app-config
+        namespace: "{{ kb_namespace }}"
+      register: kb_rendered
+      until: kb_rendered.resources | length == 1 and kb_rendered.resources[0].data.MO_HOST | default('') == 'merak-matrixone'
+      retries: 30
+      delay: 3
+    - name: Resume only our backend
+      kubernetes.core.k8s:
+        state: patched
+        merge_type: merge
+        definition:
+          apiVersion: merak.example.com/v1alpha1
+          kind: MerakAIAgent
+          metadata: {name: merak, namespace: "{{ kb_namespace }}"}
+          spec:
+            backend: {replicaCount: 1}
+      when: kb_needs_restart | bool
+    - name: Restart our scheduler to reload its configuration
+      kubernetes.core.k8s:
+        state: patched
+        merge_type: merge
+        definition:
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: merak-scheduler, namespace: "{{ kb_namespace }}"}
+          spec:
+            template:
+              metadata:
+                annotations:
+                  merak-lab-config: "{{ kb_secret.resources[0].metadata.resourceVersion }}"
+      when: kb_needs_restart | bool
+    - name: Read the final instance for the private manual configuration
+      kubernetes.core.k8s_info:
+        api_version: merak.example.com/v1alpha1
+        kind: MerakAIAgent
+        name: merak
+        namespace: "{{ kb_namespace }}"
+      register: kb_final_instance
+      no_log: true
+    - name: Wait for the actual backend HTTP listener
+      ansible.builtin.command:
+        argv:
+          - oc
+          - exec
+          - deployment/merak-backend
+          - -n
+          - "{{ kb_namespace }}"
+          - --
+          - /app/backend/.venv/bin/python
+          - -c
+          - 'import urllib.request,json; assert json.load(urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=10))["status"] == "healthy"'
+      changed_when: false
+      register: kb_health
+      until: kb_health.rc == 0
+      retries: 60
+      delay: 5
+    - name: Update the existing private manual instance file, preserving all secrets
+      ansible.builtin.copy:
+        dest: "{{ merak_manual_state_dir }}/instance.yaml"
+        content: "{{ {'apiVersion': 'merak.example.com/v1alpha1', 'kind': 'MerakAIAgent', 'metadata': {'name': 'merak', 'namespace': kb_namespace, 'labels': kb_final_instance.resources[0].metadata.labels}, 'spec': kb_final_instance.resources[0].spec} | to_nice_json }}"
+        mode: '0600'
+      no_log: true
+      diff: false

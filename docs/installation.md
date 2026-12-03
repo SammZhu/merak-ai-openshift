@@ -1,6 +1,6 @@
 # 手工安装 Merak AI：一步一步操作
 
-这是默认安装指南，适用于已有 **OpenShift 4.22 / Linux amd64** 的用户。只使用 `oc`、YAML 和控制台检查，不需要 Ansible、Helm、GitOps 或 Operator SDK。[Ansible 方法](ansible-installation.md)保留为备用；两种方法不要对同一实例混用。
+这是默认安装指南，适用于已有 **OpenShift 4.22 / Linux amd64** 的用户。只使用 `oc`、YAML 和控制台检查，不需要 Ansible、Helm、GitOps 或 Operator SDK。[Ansible 方法](ansible-installation.md)保留为备用；手工与备用基础安装方法不要对同一实例混用；[知识库实验](knowledge-lab.md)则是明确支持手工实例的独立扩展。
 
 当前目标是 Operator **0.3.0** 和基础应用启动。OpenShift 与 Merak 的管理员身份不同。本文不包含任何实际环境的地址、账号口令、API Key 或 kubeconfig；产品初始账号向厂家索取。
 
@@ -266,7 +266,7 @@ curl -sS -o /dev/null --connect-timeout 10 --max-time 30 \
 
 ## 10. 验收与保存
 
-先按[模型与聊天指南](model-chat.md)配置自己的 API 并测试，再按[验收说明](acceptance.md)逐项记录。基础通过条件是 CSV、控制器监听范围、五类组件、PVC、后端健康、Route 和浏览器访问；**不等于模型对话、知识库、文件服务和恢复全部可用**。
+先按[模型与聊天指南](model-chat.md)配置自己的 API；如需验证文件和知识库，可继续[可选知识库实验](knowledge-lab.md)，再按[验收说明](acceptance.md)逐项记录。基础通过条件是 CSV、控制器监听范围、五类组件、PVC、后端健康、Route 和浏览器访问；**不等于模型对话、知识库、文件服务和恢复全部可用**。
 
 保存私有的 `instance.yaml`、kubeconfig 和必要的去敏操作记录；不要公开完整 CR/Secret 或原始应用日志。重试只观察或重跑失败的等待命令，不重新生成密码，不直接删除 CR/namespace/PVC。升级、卸载和数据库恢复不属于本手册。
 

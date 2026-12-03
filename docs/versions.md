@@ -2,7 +2,7 @@
 
 ## 当前入口与工作流
 
-2026-12-02 建立本仓库。用户随后明确指定手工步骤为默认入口，Ansible 保留为备用；相应文档和手工 YAML 已同步。目标 OpenShift 4.22、Merak Operator 0.3.0，在线、amd64、全新独立 namespace。**当前 Ansible 实现尚未在真实集群完成安装/重跑/恢复验收。** 实际完成的本地测试见 CI 和维护说明；不能把历史手工记录改写为新入口已验证。
+2026-12-02 建立本仓库。用户随后明确指定手工步骤为默认入口，Ansible 保留为备用；相应文档和手工 YAML 已同步。目标 OpenShift 4.22、Merak Operator 0.3.0，在线、amd64、全新独立 namespace。**备用基础安装 Ansible 尚未在真实集群完成安装/重跑/恢复验收；可选知识库扩展的实测单独记录。** 实际完成的本地测试见 CI 和维护说明；不能把历史手工记录改写为新入口已验证。
 
 ## 为什么从 OperatorHub 安装
 
@@ -24,7 +24,7 @@
 
 此前在 OpenShift 4.22.17 手工安装 0.1.0：五类业务组件运行、三个 PVC Bound、外部 HTTPS Route 可访问。控制器原 128Mi 限制发生过 OOM，后来限制监听 namespace。业务功能未完成整体验收。
 
-NooBaa 另有独立 S3 接口测试证据：上传下载、分段上传、预签名 HTTPS 成功；没有接入 Merak 完成端到端验证。这个实验不能被当成本仓库已支持 NooBaa/知识库的证据。
+NooBaa 另有独立 S3 接口测试证据：上传下载、分段上传、预签名 HTTPS 成功；那个历史实验没有接入 Merak，不能将其当作知识库证据。本次新的集成验证见后文 2026-12-03 记录。
 
 公开资料只引用产品版本和去敏结论，不分发历史环境地址、真实配置、账号口令、API Key、原始业务日志、厂家内置开发凭据或提取出的应用源码。
 
@@ -56,6 +56,12 @@ NooBaa 另有独立 S3 接口测试证据：上传下载、分段上传、预签
 
 后续同日通过产品 UI 配置一个私有 OpenAI 兼容 MaaS 模型，模型 ID 为 `llama-scout-17b`，Merak 模型名称使用 `openai/llama-scout-17b`。连接测试成功；创建 AI 伙伴后中文算术回答、多轮上下文、刷新后会话读取通过。完整步骤见[模型与聊天](model-chat.md)，不公开实际 endpoint 或 Key。
 
-**未测或未配置：**Embedding、对象存储、MatrixOne/MOI、知识库、文件上传下载、Scheduler 业务任务、重启持久化、备份恢复、升级、HA 和容量。基础通过不等于功能或生产验收完成。
+同日继续完成[知识库实验](knowledge-lab.md)：已有 NooBaa 私有桶、Ollama/nomic-embed-text CPU Embedding、官方 MatrixOne 4.2.8 热修复镜像，以及自建 MOI API 兼容服务。两个 Markdown 导入后状态 completed；数据库两条 768 维向量，真实 Top-1 查询命中目标文档。UI 中新建并绑定知识库的伙伴实际调用 load_knowledgebase，返回文档中的唯一事实及文件名；缺失事实明确回答未提供。
+
+依赖安装与配置两个 Ansible 入口现场重跑均为 changed=0，后端 Pod UID 和依赖凭据不变；原安装既有 Service/Route/StatefulSet/PVC 的 spec/UID 保持不变。
+
+额外处理：RWO 卷滚动更新等待、MatrixOne 角色授权、原 Chart 未渲染知识库任务模块需要的 REDIS_PASSWORD。保留原 Redis 认证，不公开桶。应用下载路径及访问控制仍存在限制，私有记录保留具体证据。
+
+**仍未验收：**原厂 MOI、RAGFlow、PDF/DOCX 完整现场流程、OCR、生成文件直链、文件生产访问控制、Scheduler 业务任务、重启数据恢复、备份恢复、升级、HA 和容量。
 
 公开记录仅含去敏结论，不包含现场域名、SSH 入口、真实口令、私有 YAML 或原始日志；原始备份和私有验证证据保留在仓库之外。

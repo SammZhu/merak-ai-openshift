@@ -158,3 +158,7 @@ ansible-playbook verify.yml -e @"$HOME/.config/merak-ai-openshift/profile.yml"
 只支持同一控制端、同一 profile 串行重试。暂不支持并发部署、接管旧安装、0.1.0 升级、数据迁移、卸载和恢复自动化。不要删除 CR 或 namespace 来“修复”失败，可能导致 PVC/数据丢失。
 
 `--check` 只检查本地参数且跳过集群访问，**不是在线预检，也不证明可部署**。新集群验收前先看[验证边界](versions.md)。
+
+## 与知识库扩展的边界
+
+本文是备用的基础安装入口，不接管手工实例。[知识库实验](knowledge-lab.md)中的两个独立 Playbook 专门扩展手工归属的验证实例，与本基础安装 Role 的归属和 profile 不同；不要把两份 profile 混用。基础 Ansible 安装仍未完成真实新集群验收，不能借用知识库扩展的实测结果作证明。

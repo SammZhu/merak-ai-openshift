@@ -1,0 +1,6 @@
+# COPY OUTSIDE THE CHECKOUT and edit privately before use.
+# Experimental extension for the manual merak-ai-agent/merak installation only.
+kb_allow_compat: true
+kb_namespace: merak-ai-agent
+kb_initial_root_password: REPLACE_FROM_MATRIXONE_OFFICIAL_QUICKSTART
+merak_manual_state_dir: /REPLACE_WITH_PRIVATE_MANUAL_STATE_DIRECTORY

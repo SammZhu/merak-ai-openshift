@@ -30,6 +30,17 @@ def run_playbook(path, *args, extra_env=None):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_knowledge_extension_refuses_foreign_scope_before_discovery(self):
+        for name in ['knowledge-dependencies', 'configure-knowledge']:
+            result = run_playbook(ANSIBLE / (name + '.yml'), '-e', json.dumps({
+                'kb_allow_compat': True, 'kb_namespace': 'iss-merak',
+                'kb_initial_root_password': 'TEST_ONLY',
+                'merak_manual_state_dir': '/nonexistent/test-state',
+            }))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('TASK [Inspect existing namespace]', result.stdout)
+            self.assertNotIn('TASK [Read only the separate namespace and current instance]', result.stdout)
+
     def test_all_entrypoints_parse_and_check_without_kubeconfig(self):
         for name in ["preflight", "operator", "install", "expose", "verify"]:
             with self.subTest(entry=name):

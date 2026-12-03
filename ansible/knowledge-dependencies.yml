@@ -1,0 +1,149 @@
+---
+- name: Install isolated lab dependencies for Merak knowledge validation
+  hosts: controller
+  gather_facts: false
+  vars:
+    kb_namespace: merak-ai-agent
+    kb_matrixone_image: docker.io/matrixorigin/matrixone@sha256:4a4c1662f115f8c95eec265b34a8925024f97b37b2ca1df6eb42447a0bb1ff96
+    kb_ollama_image: docker.io/ollama/ollama@sha256:937b59fe25ffdcc9da5bb392243d72f18b2b8e5ddfdd7a29f015ef8e79fb5ba3
+    kb_runtime_image: registry.cn-beijing.aliyuncs.com/myspace01/workmate:backend02@sha256:aa1f3e5f268069d8fe0911c0325f16c0c8f01f7e953181a5ca0d28fe52c2ed9b
+    kb_embedding_model: nomic-embed-text
+  tasks:
+    - name: Require explicit selection of the non-vendor compatibility service
+      ansible.builtin.assert:
+        that:
+          - kb_allow_compat | default(false) | bool
+          - not ansible_check_mode
+        fail_msg: Set kb_allow_compat=true only after accepting this experimental non-vendor MOI implementation.
+    - name: Require the explicitly isolated namespace
+      ansible.builtin.assert:
+        that: kb_namespace == 'merak-ai-agent'
+        fail_msg: This experimental playbook is scoped to the separate manual validation namespace.
+    - name: Inspect existing namespace
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: "{{ kb_namespace }}"
+      register: kb_ns
+    - name: Refuse takeover of another installation
+      ansible.builtin.assert:
+        that:
+          - kb_ns.resources | length == 1
+          - kb_ns.resources[0].metadata.labels['app.kubernetes.io/managed-by'] == 'merak-ai-openshift-manual'
+    - name: Inspect the existing NooBaa provisioning class
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: openshift-storage.noobaa.io
+      register: kb_s3_class
+    - name: Require existing platform object storage
+      ansible.builtin.assert:
+        that: kb_s3_class.resources | length == 1
+        fail_msg: This lab requires an existing NooBaa installation; it does not install ODF.
+    - name: Inspect named resources before any takeover
+      kubernetes.core.k8s_info:
+        api_version: "{{ item.api }}"
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+        namespace: "{{ kb_namespace }}"
+      loop:
+        - {api: apps/v1, kind: StatefulSet, name: merak-matrixone}
+        - {api: apps/v1, kind: StatefulSet, name: merak-embedder}
+        - {api: apps/v1, kind: StatefulSet, name: merak-moi-compat}
+        - {api: v1, kind: Service, name: merak-matrixone}
+        - {api: v1, kind: Service, name: merak-embedder}
+        - {api: v1, kind: Service, name: merak-moi-compat}
+        - {api: v1, kind: ConfigMap, name: merak-moi-compat-source}
+        - {api: networking.k8s.io/v1, kind: NetworkPolicy, name: merak-knowledge-lab-ingress}
+        - {api: objectbucket.io/v1alpha1, kind: ObjectBucketClaim, name: merak-files-validation, expected_label: merak-files-validation}
+      register: kb_existing
+    - name: Refuse resources not belonging to this lab deployment
+      ansible.builtin.assert:
+        that: (item.1.metadata.labels | default({})).get('app.kubernetes.io/part-of', '') == item.0.item.expected_label | default('merak-knowledge-lab')
+      loop: "{{ kb_existing.results | subelements('resources') }}"
+      loop_control:
+        label: "{{ item.1.kind }}/{{ item.1.metadata.name }}"
+    - name: Inspect cluster identity for private dependency state
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: kube-system
+      register: kb_cluster
+    - name: Select the private dependency state directory
+      ansible.builtin.set_fact:
+        kb_state_dir: "{{ lookup('env', 'HOME') }}/.local/state/merak-ai-openshift/knowledge/{{ kb_cluster.resources[0].metadata.uid }}/{{ kb_namespace }}"
+    - name: Preserve generated credentials outside the checkout
+      ansible.builtin.file:
+        path: "{{ kb_state_dir }}"
+        state: directory
+        mode: '0700'
+    - name: Inspect existing dependency credentials
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: merak-kb-lab
+        namespace: "{{ kb_namespace }}"
+      register: kb_existing_credentials
+      no_log: true
+    - name: Inspect persisted private credential files
+      ansible.builtin.stat:
+        path: "{{ kb_state_dir }}/{{ item }}"
+      loop: [moi-key, embedding-key, database-password, root-password]
+      register: kb_private_files
+    - name: Refuse loss of private state for an existing install
+      ansible.builtin.assert:
+        that:
+          - kb_existing_credentials.resources | length == 0 or kb_private_files.results | selectattr('stat.exists') | list | length == 4
+          - kb_existing_credentials.resources | length == 0 or kb_existing_credentials.resources[0].metadata.labels['app.kubernetes.io/part-of'] | default('') == 'merak-knowledge-lab'
+    - name: Load persistent credentials for the new lab services
+      ansible.builtin.set_fact:
+        kb_credentials:
+          MOI_KEY: "{{ lookup('ansible.builtin.password', kb_state_dir + '/moi-key', length=40, chars=['ascii_letters', 'digits']) }}"
+          EMBEDDING_API_KEY: "{{ lookup('ansible.builtin.password', kb_state_dir + '/embedding-key', length=40, chars=['ascii_letters', 'digits']) }}"
+          MO_PASSWORD: "{{ lookup('ansible.builtin.password', kb_state_dir + '/database-password', length=40, chars=['ascii_letters', 'digits']) }}"
+          ROOT_PASSWORD: "{{ lookup('ansible.builtin.password', kb_state_dir + '/root-password', length=40, chars=['ascii_letters', 'digits']) }}"
+      no_log: true
+    - name: Refuse silently changing existing credentials
+      ansible.builtin.assert:
+        that: kb_existing_credentials.resources[0].data[item.key] | b64decode == item.value
+      loop: "{{ kb_credentials | dict2items }}"
+      when: kb_existing_credentials.resources | length == 1
+      no_log: true
+    - name: Deploy the namespace-local dependency resources
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('template', 'templates/knowledge-dependencies.yml.j2') | from_yaml_all | list }}"
+    - name: Store only this namespace's lab credentials
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: merak-kb-lab
+            namespace: "{{ kb_namespace }}"
+            labels: {app.kubernetes.io/part-of: merak-knowledge-lab}
+          type: Opaque
+          data:
+            MOI_KEY: "{{ kb_credentials.MOI_KEY | b64encode }}"
+            EMBEDDING_API_KEY: "{{ kb_credentials.EMBEDDING_API_KEY | b64encode }}"
+            MO_PASSWORD: "{{ kb_credentials.MO_PASSWORD | b64encode }}"
+            ROOT_PASSWORD: "{{ kb_credentials.ROOT_PASSWORD | b64encode }}"
+      no_log: true
+      diff: false
+    - name: Install the original lab protocol adapter source
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: merak-moi-compat-source
+            namespace: "{{ kb_namespace }}"
+            labels: {app.kubernetes.io/part-of: merak-knowledge-lab}
+          data:
+            app.py: "{{ lookup('file', '../lab/moi-compat/app.py') }}"
+    - name: Deploy the explicitly selected compatibility service
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('template', 'templates/moi-compat.yml.j2') | from_yaml_all | list }}"
